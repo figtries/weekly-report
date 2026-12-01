@@ -165,6 +165,9 @@ export default function WeekLog({
   const [signedOk, setSignedOk] = useState<Set<number>>(() => new Set());
   const [draft, setDraft] = useState<Draft>({ qtyDone: 0, milestonesDone: [], pct: 0, note: '' });
   const [typing, setTyping] = useState<string | null>(null);
+  // The stages / quantity are a helper, never a cage: a typed percent wins
+  // (`source: 'manual'`) until a stage or the count is touched again.
+  const [typed, setTyped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; undo: LeafWeekBefore[] } | null>(null);
   const [saving, startSaving] = useTransition();
@@ -213,6 +216,7 @@ export default function WeekLog({
   /* ------------------------------------------------------------- preview */
 
   const pctOfDraft = (d: Draft): number => {
+    if (typed) return clampPct(round2(d.pct));
     if (item.progressMethod === 'qty') {
       const total = node.qtyTotal && node.qtyTotal > 0 ? node.qtyTotal : 1;
       return clampPct(round2((d.qtyDone / total) * 100));
@@ -226,6 +230,10 @@ export default function WeekLog({
   const evidenceOfDraft = (d: Draft): WeekEvidence => {
     const pct = pctOfDraft(d);
     const note = d.note ? { note: d.note } : {};
+    if (typed && item.progressMethod === 'qty') return { cumProgressPct: pct, qtyDone: d.qtyDone, source: 'manual', ...note };
+    if (typed && item.progressMethod === 'milestone') {
+      return { cumProgressPct: pct, milestonesDone: d.milestonesDone, source: 'manual', ...note };
+    }
     if (item.progressMethod === 'qty') return { cumProgressPct: pct, qtyDone: d.qtyDone, source: 'qty', ...note };
     if (item.progressMethod === 'milestone') {
       return { cumProgressPct: pct, milestonesDone: d.milestonesDone, source: shape === 'gate' ? 'gate' : 'steps', ...note };
@@ -252,7 +260,7 @@ export default function WeekLog({
     }
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fill, from, to, amount, spread, editing, draft, item, recorded, rows, lastWeek]);
+  }, [fill, from, to, amount, spread, editing, draft, typed, item, recorded, rows, lastWeek]);
 
   /** What each row shows while something is being previewed. */
   const shown = useMemo(() => {
@@ -301,6 +309,7 @@ export default function WeekLog({
       note: row.evidence.note ?? '',
     });
     setTyping(null);
+    setTyped(row.evidence.source === 'manual');
   }
 
   function openRow(row: LogRow) {
@@ -798,61 +807,8 @@ export default function WeekLog({
               <Expand open={active}>
                 {active && (
                   <div className="mb-2 mt-1 rounded-2xl bg-muted/40 p-4">
-                    {item.progressMethod === 'lumpsum' ? (
-                      <div className="flex items-center justify-center gap-2">
-                        <StepPct
-                          label="Less"
-                          onClick={() => {
-                            setTyping(null);
-                            setDraft((d) => ({ ...d, pct: clampPct(round2(d.pct - 1)) }));
-                          }}
-                        >
-                          −
-                        </StepPct>
-                        <div className="group min-w-0">
-                          <div className="flex items-baseline justify-center">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              aria-label={`Percent complete in week ${r.week}`}
-                              value={typing ?? fmt1(draft.pct)}
-                              // The headline's own measure: a digit is 1ch under
-                              // tabular-nums, a dot about half of one.
-                              style={{
-                                width: `${Math.max(
-                                  (typing ?? fmt1(draft.pct)).length -
-                                    ((typing ?? fmt1(draft.pct)).split('.').length - 1) * 0.55,
-                                  1
-                                )}ch`,
-                              }}
-                              onFocus={(e) => e.currentTarget.select()}
-                              onBlur={() => setTyping(null)}
-                              onChange={(e) => {
-                                const cleaned = e.target.value.replace(/,/g, '.').replace(/[^0-9.]/g, '');
-                                const parts = cleaned.split('.');
-                                const raw = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
-                                setTyping(raw);
-                                const n = Number(raw);
-                                if (raw !== '' && Number.isFinite(n)) setDraft((d) => ({ ...d, pct: clampPct(round2(n)) }));
-                              }}
-                              className="appearance-none border-0 bg-transparent p-0 text-center text-[30px] font-semibold leading-tight tabular-nums tracking-tight text-chart-1 outline-none"
-                            />
-                            <span className="text-[30px] font-semibold leading-tight tracking-tight text-chart-1">%</span>
-                          </div>
-                          <div className="mt-1 h-[2px] w-full rounded-full bg-border transition-colors duration-200 ease-ios group-focus-within:bg-chart-1" />
-                        </div>
-                        <StepPct
-                          label="More"
-                          onClick={() => {
-                            setTyping(null);
-                            setDraft((d) => ({ ...d, pct: clampPct(round2(d.pct + 1)) }));
-                          }}
-                        >
-                          +
-                        </StepPct>
-                      </div>
-                    ) : (
-                      <>
+                    {item.progressMethod !== 'lumpsum' && (
+                      <div className="mb-4">
                         <ProgressEntry
                           node={{
                             ...node,
@@ -865,13 +821,71 @@ export default function WeekLog({
                           draft={draft}
                           setDraft={(fn) => setDraft((d) => fn(d))}
                           shape={shape}
-                          onManualOff={() => {}}
+                          onManualOff={() => {
+                            setTyped(false);
+                            setTyping(null);
+                          }}
                         />
-                        <p className="mt-2 text-center text-[13px] font-semibold tabular-nums text-chart-1">
-                          {fmt1(pctOfDraft(draft))}%
-                        </p>
-                      </>
+                      </div>
                     )}
+                    {/* The percent is always an input: stages and quantity only help fill it. */}
+                    <div className="flex items-center justify-center gap-2">
+                      <StepPct
+                        label="Less"
+                        onClick={() => {
+                          setTyping(null);
+                          setDraft((d) => ({ ...d, pct: clampPct(round2(pctOfDraft(d) - 1)) }));
+                          setTyped(true);
+                        }}
+                      >
+                        −
+                      </StepPct>
+                      <div className="group min-w-0">
+                        <div className="flex items-baseline justify-center">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Percent complete in week ${r.week}`}
+                            value={typing ?? fmt1(pctOfDraft(draft))}
+                            // The headline's own measure: a digit is 1ch under
+                            // tabular-nums, a dot about half of one.
+                            style={{
+                              width: `${Math.max(
+                                (typing ?? fmt1(pctOfDraft(draft))).length -
+                                  ((typing ?? fmt1(pctOfDraft(draft))).split('.').length - 1) * 0.55,
+                                1
+                              )}ch`,
+                            }}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onBlur={() => setTyping(null)}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+                              const parts = cleaned.split('.');
+                              const raw = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+                              setTyping(raw);
+                              const n = Number(raw);
+                              if (raw !== '' && Number.isFinite(n)) {
+                                setDraft((d) => ({ ...d, pct: clampPct(round2(n)) }));
+                                setTyped(true);
+                              }
+                            }}
+                            className="appearance-none border-0 bg-transparent p-0 text-center text-[30px] font-semibold leading-tight tabular-nums tracking-tight text-chart-1 outline-none"
+                          />
+                          <span className="text-[30px] font-semibold leading-tight tracking-tight text-chart-1">%</span>
+                        </div>
+                        <div className="mt-1 h-[2px] w-full rounded-full bg-border transition-colors duration-200 ease-ios group-focus-within:bg-chart-1" />
+                      </div>
+                      <StepPct
+                        label="More"
+                        onClick={() => {
+                          setTyping(null);
+                          setDraft((d) => ({ ...d, pct: clampPct(round2(pctOfDraft(d) + 1)) }));
+                          setTyped(true);
+                        }}
+                      >
+                        +
+                      </StepPct>
+                    </div>
                     <p className="mt-1.5 text-center text-[12px] tabular-nums text-muted-foreground">
                       Plan W{r.week} · {fmt1(r.planPct)}%
                     </p>
