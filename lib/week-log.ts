@@ -40,6 +40,8 @@ export interface LogRow {
   endDate: string;
   /** Where the plan expects the activity to be by the end of this week, in its own percent. */
   planPct: number;
+  /** The plan for this week was typed by a person, not drawn from the dates. */
+  planTyped: boolean;
   /** Where it actually stood, in its own percent. */
   pct: number;
   /**
@@ -406,8 +408,11 @@ export function buildLeafWeekLog(
     const pct = figureOf(logItem, snap);
     const prev = i > 0 ? figureOf(logItem, weeks[i - 1].leafData?.[nodeId]) : 0;
     const recorded = editable ? logged.has(w.week) : Math.abs(pct - prev) > 0.004;
+    const typedPlan = item.planWeeks?.[w.week];
     const planPct =
-      item.bobot > 0
+      typedPlan !== undefined
+        ? typedPlan
+        : item.bobot > 0
         ? ((snap?.targetWF ?? 0) / item.bobot) * 100
         : sched
           ? Math.max(0, Math.min(1, (w.week - sched.startWeek + 1) / (sched.finishWeek - sched.startWeek + 1))) * 100
@@ -425,6 +430,7 @@ export function buildLeafWeekLog(
       week: w.week,
       endDate: w.periodEnd,
       planPct: round2(Math.max(0, Math.min(100, planPct))),
+      planTyped: typedPlan !== undefined,
       pct: round2(pct),
       recorded,
       signed: signedWeeks.has(w.week),

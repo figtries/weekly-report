@@ -260,6 +260,13 @@ export const wbsNodes = sqliteTable('wbs_nodes', {
   forecastWeek: integer('forecast_week'),
   /** JSON array of the leaf ids this one waits for, confirmed by a person. */
   waitsFor: text('waits_for'),
+  /**
+   * The plan a person typed over the dates, week by week (1 Dec 2026): JSON
+   * `{ "<week>": cumulative percent of this activity }`. A week not in it keeps
+   * the plan the dates give (`lib/plan-curve.ts`). Procurement is planned in
+   * steps (PO 30%, delivery 50%...) that no start and finish can draw.
+   */
+  planWeeks: text('plan_weeks'),
 
   createdAt: now(),
 }, (t) => [

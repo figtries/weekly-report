@@ -33,6 +33,7 @@ import { defaultMilestones, hasRealQuantity, syncLeafSnapshot, totalQty } from '
 import type { FieldProgressUpdate } from './mutations';
 import type { LeafSnapshot, Milestone, ProgressMethod, WbsItem } from './types';
 import { cascade, type WeekEvidence } from './week-log';
+import { parsePlanWeeks } from './plan-curve';
 
 type Writer = Pick<typeof db, 'update' | 'insert' | 'delete'>;
 
@@ -671,6 +672,32 @@ export function saveLeafWeeksSqlite(
     }
   });
   return before;
+}
+
+/**
+ * Type one week's plan over the dates, or (`pct` null) hand it back to them.
+ * Only a leaf of this project, and only a week the project has.
+ */
+export function setPlanWeekSqlite(projectId: string, nodeId: string, week: number, pct: number | null): void {
+  const node = db
+    .select({ projectId: schema.wbsNodes.projectId, isLeaf: schema.wbsNodes.isLeaf, planWeeks: schema.wbsNodes.planWeeks })
+    .from(schema.wbsNodes)
+    .where(eq(schema.wbsNodes.id, nodeId))
+    .all()[0];
+  if (!node || node.projectId !== projectId || !node.isLeaf) throw new Error('Item not found');
+  const has = db
+    .select({ id: schema.weeks.id })
+    .from(schema.weeks)
+    .where(and(eq(schema.weeks.projectId, projectId), eq(schema.weeks.weekNo, week)))
+    .all()[0];
+  if (!has) throw new Error(`Week ${week} is not in this project`);
+
+  const plan = parsePlanWeeks(node.planWeeks) ?? {};
+  if (pct === null) delete plan[week];
+  else if (Number.isFinite(pct)) plan[week] = Math.round(Math.max(0, Math.min(100, pct)) * 100) / 100;
+  else throw new Error('Plan must be a number');
+  const next = Object.keys(plan).length ? JSON.stringify(plan) : null;
+  db.update(schema.wbsNodes).set({ planWeeks: next }).where(eq(schema.wbsNodes.id, nodeId)).run();
 }
 
 /**

@@ -46,6 +46,27 @@ export function leafPlanFraction(startISO: string, finishISO: string, asOfISO: s
   return elapsed / duration;
 }
 
+/**
+ * `wbs_nodes.plan_weeks` read back: week -> cumulative percent (0..100), or
+ * undefined when nobody typed a plan. Anything that is not a finite figure on a
+ * whole week is dropped rather than trusted.
+ */
+export function parsePlanWeeks(raw: string | null | undefined): Record<number, number> | undefined {
+  if (!raw) return undefined;
+  try {
+    const out: Record<number, number> = {};
+    for (const [k, v] of Object.entries(JSON.parse(raw) as Record<string, unknown>)) {
+      const w = Number(k);
+      if (Number.isInteger(w) && w > 0 && typeof v === 'number' && Number.isFinite(v)) {
+        out[w] = Math.max(0, Math.min(100, v));
+      }
+    }
+    return Object.keys(out).length ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The same thing across a run of week-ending dates. */
 export function leafPlanSeries(startISO: string, finishISO: string, weekEndsISO: string[]): number[] {
   return weekEndsISO.map((end) => leafPlanFraction(startISO, finishISO, end));

@@ -64,6 +64,8 @@ export interface WbsItem {
    * ignores it when reading an earlier week. Beats the plan in lib/forecast.ts.
    */
   forecast?: { date: string; source: 'vendor' | 'site' | 'client'; rungId: string | null; week: number };
+  /** Plan typed over the dates: week -> cumulative percent of this activity (`wbs_nodes.plan_weeks`). */
+  planWeeks?: Record<number, number>;
 }
 
 export interface LeafSnapshot {

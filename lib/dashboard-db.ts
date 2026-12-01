@@ -32,7 +32,7 @@
  */
 import { asc, eq, inArray } from 'drizzle-orm';
 
-import { leafPlanFraction } from './plan-curve';
+import { leafPlanFraction, parsePlanWeeks } from './plan-curve';
 import { getActiveBaselineId } from './sheet';
 import { db as sqlite, schema } from './sqlite';
 import { parseSignature } from './signature';
@@ -179,7 +179,12 @@ export function buildProjectDashboardData(projectId: string): ProjectDashboardDa
       return links === null ? {} : { waitsFor: links.map((l) => l.id), waitLinks: links };
     })(),
     forecast: forecastOf(n),
+    ...(() => {
+      const planWeeks = parsePlanWeeks(n.planWeeks);
+      return planWeeks ? { planWeeks } : {};
+    })(),
   }));
+  const typedPlan = new Map(wbsItems.filter((w) => w.planWeeks).map((w) => [w.id, w.planWeeks!]));
 
   // Dates come from the ACTIVE baseline, like every other reader: the
   // contractual one is claim material, this is how the work is being managed.
@@ -304,9 +309,16 @@ export function buildProjectDashboardData(projectId: string): ProjectDashboardDa
       if (freshMs !== undefined) carriedMs.set(node.id, freshMs);
       const held = carried.get(node.id);
       const d = dates.get(node.id);
+      // A week somebody planned by hand wins; every other week follows the dates.
+      const typed = typedPlan.get(node.id)?.[w.weekNo];
       leafData[node.id] = {
         cumProgressPct: held?.pct ?? 0,
-        targetWF: d ? (node.bobot ?? 0) * leafPlanFraction(d.startDate, d.finishDate, w.endDate) : 0,
+        targetWF:
+          typed !== undefined
+            ? ((node.bobot ?? 0) * typed) / 100
+            : d
+              ? (node.bobot ?? 0) * leafPlanFraction(d.startDate, d.finishDate, w.endDate)
+              : 0,
         ...(held?.qtyDone != null ? { qtyDone: held.qtyDone } : {}),
         ...(carriedMs.has(node.id) ? { milestonesDone: carriedMs.get(node.id) } : {}),
         ...(held?.source ? { source: held.source } : {}),

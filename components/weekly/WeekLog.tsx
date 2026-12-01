@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { Flag, Layers, Lock, Plus } from 'lucide-react';
 
-import { restoreLeafWeeksAction, saveLeafWeeksAction } from '@/lib/actions';
+import { restoreLeafWeeksAction, saveLeafWeeksAction, savePlanWeekAction } from '@/lib/actions';
 import type { MapNode } from '@/lib/overall-map';
 import type { LeafWeekBefore } from '@/lib/progress-sqlite';
 import {
@@ -165,6 +165,8 @@ export default function WeekLog({
   const [signedOk, setSignedOk] = useState<Set<number>>(() => new Set());
   const [draft, setDraft] = useState<Draft>({ qtyDone: 0, milestonesDone: [], pct: 0, note: '' });
   const [typing, setTyping] = useState<string | null>(null);
+  // The open week's plan box while somebody is typing in it.
+  const [planTyping, setPlanTyping] = useState<string | null>(null);
   // The stages / quantity are a helper, never a cage: a typed percent wins
   // (`source: 'manual'`) until a stage or the count is touched again.
   const [typed, setTyped] = useState(false);
@@ -312,8 +314,22 @@ export default function WeekLog({
     setTyped(row.evidence.source === 'manual');
   }
 
+  function savePlan(weekNo: number, pct: number | null) {
+    setError(null);
+    startSaving(async () => {
+      const res = await savePlanWeekAction(node.id, weekNo, pct, projectId);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setLog(res.log);
+      setPlanTyping(null);
+    });
+  }
+
   function openRow(row: LogRow) {
     seed(row);
+    setPlanTyping(null);
     setFill(null);
     setConfirm(null);
     setError(null);
@@ -698,7 +714,13 @@ export default function WeekLog({
         )}
       </Expand>
 
-      <ul className="mt-2">
+      <div className="mt-2 grid grid-cols-[3.5rem_minmax(0,1fr)_3.25rem_4.75rem] gap-3 text-[11px] font-medium text-muted-foreground">
+        <span />
+        <span />
+        <span className="text-right text-chart-2">Plan</span>
+        <span className="text-center text-chart-1">Actual</span>
+      </div>
+      <ul className="mt-1">
         {visible.map((r) => {
           const late = isLate(r);
           const locked = r.week > today && !opened.has(r.week);
@@ -718,7 +740,7 @@ export default function WeekLog({
               {/* A late week says so in its label, in the warn colour, and
                   nothing more: a tinted band on every late row stacked into a
                   wall of yellow on anything more than a few weeks behind. */}
-              <div className="grid min-h-12 grid-cols-[3.5rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-border/60">
+              <div className="grid min-h-12 grid-cols-[3.5rem_minmax(0,1fr)_3.25rem_auto] items-center gap-3 border-t border-border/60">
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-foreground">
                     {r.week === today && (
@@ -749,6 +771,16 @@ export default function WeekLog({
                       style={{ transform: `scaleX(${clampPct(r.planPct) / 100})` }}
                     />
                   </span>
+                </span>
+
+                <span
+                  className={cn(
+                    'text-right text-[12px] tabular-nums text-chart-2',
+                    r.planTyped ? 'font-semibold' : 'font-normal opacity-80'
+                  )}
+                  title={r.planTyped ? 'Plan typed for this week' : 'Plan from the dates'}
+                >
+                  {fmt1(r.planPct)}%
                 </span>
 
                 {log.editable ? (
@@ -886,8 +918,48 @@ export default function WeekLog({
                         +
                       </StepPct>
                     </div>
-                    <p className="mt-1.5 text-center text-[12px] tabular-nums text-muted-foreground">
-                      Plan W{r.week} · {fmt1(r.planPct)}%
+                    {/* The plan is its own small edit: typed, it wins over the
+                        dates for this week only; "Use dates" hands it back. */}
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[13px] tabular-nums">
+                      <label className="flex items-center gap-1.5 text-chart-2">
+                        <span className="font-medium">Plan W{r.week}</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`Plan in week ${r.week}`}
+                          value={planTyping ?? fmt1(r.planPct)}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setPlanTyping(e.target.value.replace(/,/g, '.').replace(/[^0-9.]/g, ''))}
+                          className="h-9 w-16 rounded-lg border border-border bg-card px-2 text-right font-semibold text-chart-2 outline-none focus:border-chart-2"
+                        />
+                        <span>%</span>
+                      </label>
+                      {planTyping !== null &&
+                        planTyping !== '' &&
+                        Number.isFinite(Number(planTyping)) &&
+                        Math.abs(clampPct(Number(planTyping)) - r.planPct) > 0.004 && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => savePlan(r.week, clampPct(round2(Number(planTyping))))}
+                            className="min-h-9 rounded-lg bg-chart-2 px-3 font-medium text-white transition-opacity duration-200 ease-ios disabled:opacity-50"
+                          >
+                            Save plan
+                          </button>
+                        )}
+                      {r.planTyped && planTyping === null && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => savePlan(r.week, null)}
+                          className="min-h-9 rounded-lg px-3 font-medium text-muted-foreground transition-colors duration-200 ease-ios hover:bg-muted disabled:opacity-50"
+                        >
+                          Use dates
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-center text-[11px] text-muted-foreground">
+                      {r.planTyped ? 'Typed for this week' : 'From the dates'}
                     </p>
                     {notes}
                     {actions(`Save W${r.week}`)}

@@ -19,6 +19,7 @@ import {
   saveLeafWeeksSqlite,
   saveWeekUpdatesSqlite,
   setLeafForecastSqlite,
+  setPlanWeekSqlite,
   setProgressMethodSqlite,
   setWorkKindSqlite,
   SignedWeeksError,
@@ -337,6 +338,27 @@ export async function saveLeafWeeksAction(
     return { ok: true, undo, log: await readLeafLog(nodeId, projectId, { fresh: false }) };
   } catch (err) {
     if (err instanceof SignedWeeksError) return { ok: false, error: err.message, signed: err.weeks };
+    return fail(err);
+  }
+}
+
+/** One week's plan typed over the dates; `pct` null puts the week back on the dates. */
+export async function savePlanWeekAction(
+  nodeId: string,
+  week: number,
+  pct: number | null,
+  forProject?: string | null
+): Promise<LeafWeeksResult> {
+  const projectId = await sqliteProject(forProject);
+  if (!projectId) return { ok: false, error: READ_ONLY_HISTORY };
+  try {
+    await beforeWrite();
+    setPlanWeekSqlite(projectId, nodeId, week, pct);
+    await flushDbSnapshot();
+    updateTag('db');
+    refresh();
+    return { ok: true, log: await readLeafLog(nodeId, projectId, { fresh: false }) };
+  } catch (err) {
     return fail(err);
   }
 }
