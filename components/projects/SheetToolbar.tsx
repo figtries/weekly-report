@@ -49,7 +49,6 @@ export default function SheetToolbar({
   onBars,
   pane,
   setPane,
-  slot,
   query,
   onQuery,
   matchCount,
@@ -73,8 +72,6 @@ export default function SheetToolbar({
   onBars: () => void;
   pane: 'sheet' | 'gantt';
   setPane: (p: 'sheet' | 'gantt') => void;
-  /** Paste-from-Excel sits here rather than being wired through six props. */
-  slot?: React.ReactNode;
   query: string;
   onQuery: (q: string) => void;
   /** How many rows carry the term themselves — the branches shown to reach them do not count. */
@@ -93,8 +90,6 @@ export default function SheetToolbar({
         disabled={!has}
         desktopOnly
       />
-
-      {slot}
 
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />
 

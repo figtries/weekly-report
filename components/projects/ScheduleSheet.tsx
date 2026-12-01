@@ -74,7 +74,6 @@ import { setBarLabelAction } from '@/lib/bar-view-actions';
 import type { BarFact } from '@/lib/bar-facts';
 import { setBarViewAction } from '@/lib/bar-view-actions';
 import { groupAmount, stripAmount } from '@/lib/currency';
-import PasteRows, { ClipboardPaste } from './PasteRows';
 import RowMenu from './RowMenu';
 import DateField from '@/components/ui/DateField';
 import SheetToolbar from './SheetToolbar';
@@ -1780,7 +1779,6 @@ export default function ScheduleSheet({
   // was asked for (25 Sep 2026). A row that belongs inside a branch is one
   // selection away.
   const anchor = selectedId ?? rows.findLast((r) => r.depth === 0)?.id ?? null;
-  const pasteAnchor = selectedId && !isPending(selectedId) ? selectedId : null;
 
   return (
     // NO `.animate-enter` HERE, and that is deliberate rather than an omission.
@@ -1844,29 +1842,6 @@ export default function ScheduleSheet({
         query={query}
         onQuery={setQuery}
         matchCount={matchCount}
-        slot={
-          <PasteRows
-            projectId={projectId}
-            // A row the server has not confirmed cannot anchor a paste, and
-            // this dialog has no queue to wait in — so it pastes at the end
-            // rather than being refused.
-            afterNodeId={pasteAnchor}
-            afterLabel={pasteAnchor ? (selected?.name ?? null) : null}
-            onDone={syncRows}
-            trigger={(open) => (
-              <m.button
-                type="button"
-                onClick={open}
-                {...pressMotion}
-                title="Read the plan from a workbook, or paste rows copied out of one"
-                className="flex h-11 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium transition-colors duration-200 ease-ios hover:bg-muted sm:h-9"
-              >
-                <ClipboardPaste className="size-4" />
-                <span className="hidden sm:inline">Import</span>
-              </m.button>
-            )}
-          />
-        }
       />
 
       {/* Which row the toolbar is about to act on.
@@ -2141,34 +2116,15 @@ export default function ScheduleSheet({
               <div className="animate-enter px-6 py-10 text-center">
                 <p className="text-sm font-semibold">Nothing planned yet</p>
                 <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                  Read the plan out of the workbook itself, or add the first row and use{' '}
-                  <kbd className="rounded border px-1">Tab</kbd> to put a row underneath another.
+                  Add the first row and use <kbd className="rounded border px-1">Tab</kbd> to put a
+                  row underneath another.
                 </p>
-                {/* Paste leads. Every plan that matters already exists somewhere
-                    else, and typing 285 rows is not a thing anyone will do. */}
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <PasteRows
-                    projectId={projectId}
-                    afterNodeId={null}
-                    afterLabel={null}
-                    onDone={syncRows}
-                    trigger={(open) => (
-                      <m.button
-                        type="button"
-                        onClick={open}
-                        {...pressMotion}
-                        className="btn-primary inline-flex h-11 items-center gap-1.5 rounded-lg px-4 text-sm font-medium"
-                      >
-                        <ClipboardPaste className="size-4" />
-                        Import from Excel
-                      </m.button>
-                    )}
-                  />
                   <m.button
                     type="button"
                     {...pressMotion}
                     onClick={() => addRow(null)}
-                    className="inline-flex h-11 items-center gap-1.5 rounded-lg border px-4 text-sm font-medium"
+                    className="btn-primary inline-flex h-11 items-center gap-1.5 rounded-lg px-4 text-sm font-medium"
                   >
                     <Plus className="size-4" />
                     Add the first row

@@ -791,6 +791,15 @@ from Turbopack's output with no error, taking every `.gantt-*` rule with it. The
 carries its own `@page { size: A4 landscape }` instead; it prints nothing else. Check a CSS
 change reached the browser (`document.styleSheets`), not only the file.
 
+# No Excel import, no paste from Excel
+
+Removed 1 Dec 2026, asked for: "kemampuan buat import excel buat document control dan
+projects g ada". Gone from both screens: the .xlsx upload, paste-from-Excel, their buttons,
+`PasteRows`, `/api/plan/xlsx`, `readRegisterFile`, `seedRegister` and the modules only they
+used (`lib/paste*.ts`, `lib/plan-xlsx.ts`, `lib/plan-grid.ts`, `lib/register-xlsx.ts`). A
+plan is typed row by row; an EDL/VDRL is typed or copied from another project. Mentions of
+paste and the importer elsewhere in this file are history. Do not bring them back unasked.
+
 # The weekly report leaves as ONE Excel workbook
 
 Decided 3 Oct 2026; spec `docs/superpowers/specs/2026-10-03-weekly-excel-export-design.md`,

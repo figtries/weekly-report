@@ -5,10 +5,9 @@
  */
 import {
   addDocs, addHeadings, canHold, countDocuments, countNewHeadings, findNode, fromExisting, fromOutline,
-  fromPaste, guessKind, linesOf, removeNode, renumber, toDraftGroups, updateDoc, type BuilderNode,
+  guessKind, linesOf, removeNode, renumber, toDraftGroups, updateDoc, type BuilderNode,
 } from '../lib/builder-model.ts';
 import { defaultRule } from '../lib/register-numbering.ts';
-import { parseRegisterPaste } from '../lib/register-paste.ts';
 
 const failures: string[] = [];
 const check = (label: string, actual: unknown, expected: unknown) => {
@@ -108,21 +107,6 @@ const copied = fromOutline([{
 check('levels', copied[0].children.map((c) => c.name), ['GENERAL', 'Procedure']);
 check('own documents moved into a heading named after it', copied[0].children[0].docs.map((d) => d.title), ['Loose One']);
 check('third level', copied[0].children[1].children[0].docs.map((d) => d.title), ['DCP']);
-
-console.log('\npaste keeps the depth it was written in');
-const plan = parseRegisterPaste([
-  'A\tGENERAL',
-  'A.2\tPROCEDURE',
-  'A.2.1\tGeneral Prosedur',
-  '1\tWPP-GN-DGS-001\tDocument Control Procedure',
-  'B\tELECTRICAL',
-  '1\tWPP-EL-GDW-001\tSingle Line Diagram\tDwg',
-].join('\n'));
-const pasted = fromPaste(plan);
-check('headings', pasted.map((h) => h.name), ['GENERAL', 'ELECTRICAL']);
-check('three levels kept', pasted[0].children[0].children.map((c) => c.name), ['General Prosedur']);
-check('pasted number kept, not auto', pasted[0].children[0].children[0].docs.map((d) => [d.docNo, d.auto]), [['WPP-GN-DGS-001', false]]);
-check('electrical row on the heading', pasted[1].docs.map((d) => [d.title, d.kind]), [['Single Line Diagram', 'Dwg']]);
 
 if (failures.length) { console.log(`\n${failures.length} FAILED`); process.exit(1); }
 console.log('\nall passed');

@@ -286,8 +286,8 @@ const GRID_LG =
 const GRID = `${GRID_SM} ${GRID_LG}`;
 
 /**
- * The eight toolbar actions, at the widths their labels actually take: Add row,
- * Add inside, Import, then Indent / Outdent / Delete, then Collapse all / Undo.
+ * The seven toolbar actions, at the widths their labels actually take: Add row,
+ * Add inside, then Indent / Outdent / Delete, then Collapse all / Undo.
  *
  * Below `sm` FOUR OF THEM ARE NOT THERE AT ALL. Add inside, Indent, Outdent and
  * Delete are `desktopOnly` in SheetToolbar — the row panel carries them on a
@@ -300,7 +300,6 @@ const GRID = `${GRID_SM} ${GRID_LG}`;
 const TOOLBAR = [
   'w-[90px]', // Add row — the only one that keeps its label on a phone
   'hidden sm:block sm:w-[104px]', // Add inside — desktop only
-  'w-8 sm:w-[79px]', // Import
   'gap',
   'hidden sm:block sm:w-[77px]', // Indent — desktop only
   'hidden sm:block sm:w-[88px]', // Outdent — desktop only

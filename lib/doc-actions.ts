@@ -9,8 +9,7 @@ import { transmittalId, writeDocumentStatus, writeStage, writeTransmittal, type 
 import { STAGE_ORDER, baseOfAdded, isAddedStage, isStageKey, stageRank } from './register-shared';
 import type { StatusWhere } from './register-status';
 import { isAddedCode, parseCodes } from './register-settings';
-import { writeDraft, writeSeed, type DraftGroup, type SeedInput } from './register-seed';
-import { pickRegisterSheet, readWorkbookGrids } from './register-xlsx';
+import { writeDraft, type DraftGroup } from './register-seed';
 import type { DocStage, RegisterKind } from './schema';
 
 /**
@@ -351,32 +350,6 @@ export async function addDocument(input: NewDocumentInput): Promise<ActionResult
 /* ------------------------------------------------- building a new register */
 
 /**
- * The list someone pasted, turned into a register.
- *
- * Until this existed the only way to fill a register was to run
- * `scripts/import-edl.ts` — an importer written for one workbook — so the module
- * worked for exactly one project: the one whose data somebody else had already
- * imported.
- *
- * Client and contractor names are asked for here because a register has two
- * sides and those sides are named. On the Petrogas EDL they ARE the column
- * headings: "INDOTURBINE Submission" against "PETROGAS Response".
- *
- * The writing itself lives in `lib/register-seed.ts`, which imports nothing from
- * Next and can therefore be proved by a script.
- */
-export async function seedRegister(input: SeedInput): Promise<ActionResult> {
-  await beforeWrite();
-  try {
-    const written = writeSeed(input);
-    refreshRegister();
-    return { ok: true, changed: written.documents };
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-/**
  * The numbering rule, set once and editable afterwards.
  *
  * Kept deliberately small: a prefix, the per-section and per-group codes that
@@ -431,12 +404,9 @@ export async function saveNumbering(input: {
 }
 
 /**
- * The sections someone filled in, written as one register.
- *
- * Its counterpart `seedRegister` takes text and has to work out the structure
- * from it. Here the structure was chosen by pressing sections, so it arrives as
- * paths and nothing has to be inferred — which is the entire reason building a
- * register no longer requires learning a format first.
+ * The sections someone filled in, written as one register. The structure was
+ * chosen by pressing sections, so it arrives as paths and nothing has to be
+ * inferred.
  */
 export async function addFromDraft(input: {
   projectId: string;
@@ -450,40 +420,6 @@ export async function addFromDraft(input: {
     return { ok: true, changed: written.documents + written.updated };
   } catch (err) {
     return fail(err);
-  }
-}
-
-export type ReadFileResult =
-  | { ok: true; text: string; sheet: string; sheets: string[] }
-  | { ok: false; error: string };
-
-/**
- * A workbook, read into the SAME text a paste produces — and nothing more.
- *
- * It deliberately does not write. The first version wrote the moment a file was
- * chosen, which meant picking the wrong file put another project's register
- * into this one before anyone could see what was in it. Reading and writing are
- * now two separate presses with the preview between them, exactly as pasting
- * has always been: one path, one confirmation.
- */
-export async function readRegisterFile(form: FormData): Promise<ReadFileResult> {
-  await beforeWrite();
-  try {
-    const file = form.get('file');
-    if (!(file instanceof File)) throw new Error('No file was chosen');
-    if (file.size === 0) throw new Error('That file is empty');
-    if (file.size > 25 * 1024 * 1024) throw new Error('That file is larger than 25 MB');
-
-    const register = assertRegister(String(form.get('register') ?? ''));
-    const grids = await readWorkbookGrids(Buffer.from(await file.arrayBuffer()));
-    const sheet = pickRegisterSheet(grids, register);
-    if (!sheet) throw new Error('That workbook has no sheets');
-    if (sheet.rows === 0) throw new Error(`The sheet "${sheet.name}" is empty`);
-
-    return { ok: true, text: sheet.text, sheet: sheet.name, sheets: grids.map((g) => g.name) };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'That file could not be read';
-    return { ok: false, error: message };
   }
 }
 

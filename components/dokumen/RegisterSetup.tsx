@@ -2,20 +2,18 @@
 
 import { useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Check, ClipboardPaste, Copy, FileSpreadsheet, Plus, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Plus, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DateField from '@/components/ui/DateField';
-import { Textarea } from '@/components/ui/textarea';
 import {
   MAX_DEPTH, addDocs, addHeadings, canHold, countDocuments, countNewHeadings, flatten, fromExisting, fromOutline,
-  fromPaste, guessKind, holdsTyped, removeNode, renameNode, renumber, savedRemovals, savedRenames, toDraftGroups, updateDoc,
+  guessKind, holdsTyped, removeNode, renameNode, renumber, savedRemovals, savedRenames, toDraftGroups, updateDoc,
   type BuilderDoc, type BuilderNode, type ExistingNode, type OutlineNode,
 } from '@/lib/builder-model';
-import { addFromDraft, editSavedHeadings, readRegisterFile, saveNumbering, saveRegisterSettings } from '@/lib/doc-actions';
+import { addFromDraft, editSavedHeadings, saveNumbering, saveRegisterSettings } from '@/lib/doc-actions';
 import { defaultRule, disciplineFor, knownDiscipline, nextNumber, typeFor, type NumberingRule } from '@/lib/register-numbering';
-import { parseRegisterPaste } from '@/lib/register-paste';
 import {
   CODE_EFFECT, STAGE_PALETTE, codeTone, isAddedCode, newCode, newStage, type CodeSetting, type RegisterSettings, type StageSetting,
 } from '@/lib/register-settings';
@@ -72,7 +70,6 @@ export function RegisterSetup({
   const edl = register === 'edl';
   const word = edl ? 'discipline' : 'package';
   const taken = useMemo(() => numbering?.taken ?? [], [numbering]);
-  const fileInput = useRef<HTMLInputElement>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -95,9 +92,6 @@ export function RegisterSetup({
   const [codes, setCodes] = useState<CodeSetting[]>(initialSettings.codes);
   const [settingsDirty, setSettingsDirty] = useState(false);
 
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState('');
-  const [pasteFrom, setPasteFrom] = useState<string | null>(null);
   const [loadingSource, setLoadingSource] = useState<string | null>(null);
 
   const numbered = useMemo(() => renumber(tree, rule, taken), [tree, rule, taken]);
@@ -152,7 +146,7 @@ export function RegisterSetup({
   /* ----------------------------------------------------------- starting */
 
   const begin = (next: BuilderNode[], from: string | null) => {
-    setTree(next); setOrigin(from); setError(null); setPasteOpen(false); setAdding(null); setSaved(false);
+    setTree(next); setOrigin(from); setError(null); setAdding(null); setSaved(false);
   };
 
   /** A GET route, retried once: a read through a server action has left a screen blank before. */
@@ -174,22 +168,6 @@ export function RegisterSetup({
     }
     setLoadingSource(null);
     setError(`Could not read ${source.name}. Try again.`);
-  };
-
-  const chooseFile = (file: File | undefined) => {
-    if (!file) return;
-    setError(null);
-    start(async () => {
-      const form = new FormData();
-      form.set('file', file);
-      form.set('register', register);
-      const result = await readRegisterFile(form);
-      if (!result.ok) { setError(result.error); return; }
-      setPasteText(result.text);
-      setPasteFrom(`${file.name} · sheet "${result.sheet}"`);
-      setPasteOpen(true);
-    });
-    if (fileInput.current) fileInput.current.value = '';
   };
 
   /* -------------------------------------------------------------- saving */
@@ -286,14 +264,6 @@ export function RegisterSetup({
   return (
     // pb-17 is the phone Save bar (68px) and nothing more: pb-24 left a strip of empty page to scroll into.
     <div className="flex flex-col gap-4 pb-17 sm:pb-6">
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        className="hidden"
-        onChange={(e) => chooseFile(e.target.files?.[0])}
-      />
-
       {/* -------------------------------------------------------- toolbar */}
       {/* Back sits on its own bar above the title (9 Oct 2026): beside it, it
           pushed the title in and the parties wrapped into a ragged sentence. */}
@@ -363,15 +333,12 @@ export function RegisterSetup({
             <span className="text-[13px] text-foreground/70">Pick a starting point, or type straight into the list below. Numbers fill themselves.</span>
           </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0">
-            <StartTile icon={<FileSpreadsheet className="h-4 w-4" />} name="Import Excel" note={`An ${info.short} workbook (.xlsx)`} busy={pending} onClick={() => fileInput.current?.click()} />
-            <StartTile icon={<ClipboardPaste className="h-4 w-4" />} name="Paste from Excel" note="Copied rows from any sheet" active={pasteOpen} onClick={() => setPasteOpen((v) => !v)} />
             {sources.length > 0 ? sources.slice(0, 2).map((s) => (
               <StartTile key={s.projectId} icon={<Copy className="h-4 w-4" />} name={`Copy from ${s.name}`} note={edl ? 'Disciplines and titles' : 'Packages and titles'} busy={loadingSource === s.projectId} onClick={() => copyFrom(s)} />
             )) : (
               <StartTile icon={<Copy className="h-4 w-4" />} name="Copy from another project" note="No other project has one yet" disabled />
             )}
           </div>
-          {pasteOpen && <PastePanel register={register} text={pasteText} from={pasteFrom} onText={(t) => { setPasteText(t); setPasteFrom(null); }} onContinue={(plan) => begin(fromPaste(plan), pasteFrom ?? 'your paste')} />}
         </section>
       )}
 
@@ -563,59 +530,24 @@ function Reminder({ children, inline }: { children: React.ReactNode; inline?: bo
 }
 
 function StartTile({
-  icon, name, note, onClick, busy, active, disabled,
-}: { icon: React.ReactNode; name: string; note: string; onClick?: () => void; busy?: boolean; active?: boolean; disabled?: boolean }) {
+  icon, name, note, onClick, busy, disabled,
+}: { icon: React.ReactNode; name: string; note: string; onClick?: () => void; busy?: boolean; disabled?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled || busy}
       onClick={onClick}
-      aria-expanded={active}
       className={cn(
-        'flex min-h-16 items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-colors duration-200 ease-ios',
-        active ? 'border-primary/50 bg-primary-soft' : 'border-border bg-card hover:border-primary/30 hover:bg-[#f8faff]',
+        'flex min-h-16 items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left transition-colors duration-200 ease-ios hover:border-primary/30 hover:bg-[#f8faff]',
         disabled && 'opacity-60',
       )}
     >
-      <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-xl', active ? 'bg-primary text-primary-foreground' : 'bg-primary-soft text-primary')}>{icon}</span>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">{icon}</span>
       <span className="min-w-0">
         <span className="block truncate text-[14px] font-semibold text-foreground">{busy ? 'Reading…' : name}</span>
         <span className="block truncate text-xs text-foreground/65">{note}</span>
       </span>
     </button>
-  );
-}
-
-function PastePanel({
-  register, text, from, onText, onContinue,
-}: {
-  register: RegisterKind;
-  text: string;
-  from: string | null;
-  onText: (t: string) => void;
-  onContinue: (plan: ReturnType<typeof parseRegisterPaste>) => void;
-}) {
-  const plan = useMemo(() => (text.trim() ? parseRegisterPaste(text) : null), [text]);
-  return (
-    <div className="animate-fade-in-up mt-4 border-t border-border/70 pt-4">
-      <p className="text-sm font-medium text-foreground">{from ?? 'Your list'}</p>
-      <Textarea
-        className="mt-2 max-h-72 min-h-36 overflow-auto rounded-xl font-mono text-xs leading-relaxed"
-        value={text}
-        onChange={(e) => onText(e.target.value)}
-        spellCheck={false}
-        aria-label={`Paste your ${register === 'edl' ? 'EDL' : 'VDRL'}`}
-        placeholder={'PROCESS\nProcess Design Basis\nProcess Flow Diagram (PFD)'}
-      />
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm tabular-nums text-foreground/70">
-          {plan
-            ? `${plural(plan.counts.documents, 'document')} under ${plural(plan.categories.filter((c) => c.depth === 1).length, 'heading')}`
-            : 'Headings on their own lines, documents under them.'}
-        </p>
-        <Button className="h-11" disabled={!plan || plan.counts.documents === 0} onClick={() => plan && onContinue(plan)}>Continue</Button>
-      </div>
-    </div>
   );
 }
 

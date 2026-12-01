@@ -22,7 +22,6 @@
  * and every edit copies only the path from the root to what changed.
  */
 import { knownDiscipline, nextNumber, type NumberingRule } from './register-numbering';
-import type { PastePlan } from './register-paste';
 import type { DraftGroup } from './register-seed';
 
 export type Kind = 'Doc' | 'Dwg';
@@ -114,32 +113,6 @@ function settle(n: BuilderNode): BuilderNode {
   return n.docs.length > 0 && n.children.length > 0
     ? { ...n, docs: [], children: [{ ...newNode(n.name), docs: n.docs }, ...n.children] }
     : n;
-}
-
-/**
- * A pasted sheet, kept at the depth it was written in. A jump (A, then
- * A.2.1 with no A.2) hangs off the deepest heading above it.
- */
-export function fromPaste(plan: PastePlan): BuilderNode[] {
-  const roots: BuilderNode[] = [];
-  const stack: BuilderNode[] = [];
-  for (const c of plan.categories) {
-    const node: BuilderNode = {
-      ...newNode(c.name),
-      docs: c.documents.map((d) => ({
-        ...newDoc(d.title, d.kind ? kindOf(d.kind) : guessKind(d.title)),
-        docNo: d.docNo ?? '',
-        auto: !d.docNo,
-      })),
-    };
-    const depth = Math.max(1, Math.min(c.depth, stack.length + 1));
-    stack.length = depth - 1;
-    if (depth === 1) roots.push(node);
-    else stack[depth - 2].children.push(node);
-    stack.push(node);
-  }
-  const fix = (ns: BuilderNode[]): BuilderNode[] => ns.map((n) => settle({ ...n, children: fix(n.children) }));
-  return fix(roots);
 }
 
 /* ------------------------------------------------------------- reading */
