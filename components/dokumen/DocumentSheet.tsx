@@ -735,13 +735,13 @@ function StageForm({
           ))}
         </div>
       </div>
-      <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="btn-cancel h-9 rounded-lg px-3.5 text-sm">Cancel</button>
+      <div className="mt-5 grid grid-cols-2 gap-2.5">
+        <button type="button" onClick={onCancel} className="btn-cancel h-11 w-full rounded-xl text-[15px] font-semibold">Cancel</button>
         <button
           type="button"
           disabled={needsCode}
           onClick={() => onSave({ submittedAt: sent || null, submitTransmittal: out || null, returnedAt: back || null, returnTransmittal: inNo || null, returnCode: code || null, stage })}
-          className="h-9 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+          className="h-11 w-full rounded-xl bg-primary text-[15px] font-semibold text-primary-foreground transition-colors duration-200 ease-ios hover:bg-primary-hover disabled:opacity-50"
         >
           Save
         </button>

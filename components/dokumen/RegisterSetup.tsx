@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Check, Copy, Plus, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Link2, Plus, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -12,7 +12,7 @@ import {
   guessKind, holdsTyped, removeNode, renameNode, renumber, savedRemovals, savedRenames, toDraftGroups, updateDoc,
   type BuilderDoc, type BuilderNode, type ExistingNode, type OutlineNode,
 } from '@/lib/builder-model';
-import { addFromDraft, editSavedHeadings, saveNumbering, saveRegisterSettings } from '@/lib/doc-actions';
+import { addFromDraft, setEdlFollow, editSavedHeadings, saveNumbering, saveRegisterSettings } from '@/lib/doc-actions';
 import { defaultRule, disciplineFor, knownDiscipline, nextNumber, typeFor, type NumberingRule } from '@/lib/register-numbering';
 import {
   CODE_EFFECT, STAGE_PALETTE, codeTone, isAddedCode, newCode, newStage, type CodeSetting, type RegisterSettings, type StageSetting,
@@ -52,8 +52,14 @@ type Adding = { id: string; mode: 'documents' | 'headings' } | null;
 
 export function RegisterSetup({
   projectId, register, clientName, contractorName, hasDocuments, settings: initialSettings,
-  existing = [], numbering, sources = [], onClose,
+  existing = [], numbering, sources = [], onClose, planEngineering = 0, follows = false, planCats = [],
 }: {
+  /** EDL, while following: groups a plan heading or activity is linked to. */
+  planCats?: string[];
+  /** EDL: how many headings and activities the plan's engineering holds. */
+  planEngineering?: number;
+  /** EDL: its disciplines follow the plan's engineering, linked to Data Overall. */
+  follows?: boolean;
   projectId: string;
   register: RegisterKind;
   clientName: string;
@@ -93,6 +99,17 @@ export function RegisterSetup({
   const [settingsDirty, setSettingsDirty] = useState(false);
 
   const [loadingSource, setLoadingSource] = useState<string | null>(null);
+  const [modeBusy, setModeBusy] = useState(false);
+  /** Follow the plan's engineering, or keep the EDL's own disciplines. */
+  const setFollow = async (on: boolean) => {
+    if (on === follows || modeBusy) return;
+    setModeBusy(true);
+    setError(null);
+    const r = await setEdlFollow({ projectId, follows: on });
+    setModeBusy(false);
+    if (!r.ok) setError(r.error);
+    else router.refresh();
+  };
 
   const numbered = useMemo(() => renumber(tree, rule, taken), [tree, rule, taken]);
   const rows = useMemo(() => flatten(numbered), [numbered]);
@@ -325,6 +342,44 @@ export function RegisterSetup({
         <p role="alert" className="animate-fade-in-up rounded-xl bg-bad-soft px-4 py-3 text-sm font-medium text-bad">{error}</p>
       )}
 
+      {/* ------------------------------------ disciplines · from the plan */}
+      {edl && (
+        <section className={cn(card, 'animate-enter p-4 sm:p-5')}>
+          <h2 className={title}>Disciplines</h2>
+          <div role="radiogroup" aria-label="Where the disciplines come from" className="mt-3 grid gap-3 sm:grid-cols-2 [&>*]:min-w-0">
+            {([
+              [true, 'Follow the plan', planEngineering > 0
+                ? 'Linked to Projects and Data Overall.'
+                : 'No Engineering activity in Projects yet.'],
+              [false, 'Own disciplines', 'Not linked. Data Overall is typed by hand.'],
+            ] as const).map(([on, name, note]) => (
+              <button
+                key={name}
+                type="button"
+                role="radio"
+                aria-checked={follows === on}
+                disabled={modeBusy || (on && planEngineering === 0 && !follows)}
+                onClick={() => setFollow(on)}
+                className={cn(
+                  'flex min-h-16 items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-colors duration-200 ease-ios disabled:opacity-60',
+                  follows === on ? 'border-primary bg-primary-soft/60' : 'border-border bg-card hover:border-primary/30 hover:bg-[#f8faff]',
+                )}
+              >
+                <span className={cn('mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2', follows === on ? 'border-primary' : 'border-border')}>
+                  {follows === on && <span className="size-2.5 rounded-full bg-primary" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+                    {on && <Link2 className="h-4 w-4 text-primary" />}{modeBusy && follows !== on ? 'Saving…' : name}
+                  </span>
+                  <span className="mt-0.5 block text-[12.5px] leading-snug text-foreground/70">{note}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* ---------------------------------------------------- start strip */}
       {startable && (
         <section className={cn(card, 'animate-enter p-4 sm:p-5')}>
@@ -368,22 +423,32 @@ export function RegisterSetup({
               const empty = emptyGroups.some((r) => r.node.id === node.id);
               const open = adding?.id === node.id ? adding.mode : empty && hold.documents ? 'documents' : null;
               const code = edl && depth === 1 ? disciplineFor(node.name, rule) : null;
+              // From the plan: Projects is only where it started, so it is renamed and removed here like any other.
+              const fromPlan = !!node.savedId && planCats.includes(node.savedId);
               return (
                 <div key={node.id}>
                   <div className="flex min-h-14 items-center gap-1.5 border-b border-border/60 bg-[#f8faff] py-2 pr-2" style={{ paddingLeft: `${20 + (depth - 1) * 20}px` }}>
                     {/* Name over count, always: wrapping only when it did not fit put some rows on one line and some on two. */}
                     <div className="flex min-w-0 flex-1 flex-col">
-                    <input
+                    <textarea
+                      rows={1}
                       value={node.name}
-                      onChange={(e) => rename(node, e.target.value)}
+                      // A box that wraps, so a long name is read whole; it is still one line of text.
+                      onChange={(e) => rename(node, e.target.value.replace(/\n/g, ' '))}
+                      onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
                       aria-label={`${node.name} name`}
-                      className={cn('min-w-0 max-w-full self-start rounded-lg bg-transparent px-1 py-0.5 font-semibold text-foreground outline-none [field-sizing:content] focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring/40', depth === 1 ? 'text-[14px]' : 'text-[13.5px]')}
+                      className={cn('min-w-0 max-w-full resize-none self-start rounded-lg bg-transparent px-1 py-0.5 font-semibold leading-snug text-foreground outline-none [field-sizing:content] focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring/40', depth === 1 ? 'text-[14px]' : 'text-[13.5px]')}
                     />
                     {node.savedId && node.name.trim() !== node.savedName && (
                       <span className="px-1 text-xs text-foreground/60">was {node.savedName}</span>
                     )}
                     <span className="px-1 text-xs text-foreground/60 tabular-nums">
                       {plural(docsUnder(node), 'doc')}{code && ` · code ${code}`}{node.locked && node.existing > 0 && ' · saved'}
+                      {fromPlan && (
+                        <span className="ml-1.5 inline-flex items-center gap-1 align-[-1px] font-medium text-primary">
+                          <Link2 className="h-3 w-3" />Linked
+                        </span>
+                      )}
                     </span>
                     </div>
                     {hold.headings && depth < MAX_DEPTH && (
@@ -426,7 +491,7 @@ export function RegisterSetup({
                         onDone={adding?.id === node.id ? () => setAdding(null) : undefined}
                       />
                       {empty && (
-                        <Reminder>{node.name} has no documents yet. Add at least one, or remove it.</Reminder>
+                        <Reminder>No documents yet.</Reminder>
                       )}
                     </div>
                   )}
@@ -459,6 +524,12 @@ export function RegisterSetup({
           )}
 
           <div className="flex flex-col gap-3 border-t border-border/70 px-5 py-4">
+            {edl && follows && (
+              <p className="flex items-start gap-2 text-[13px] leading-snug text-foreground/70">
+                <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                <span>A new discipline is added to Projects too.</span>
+              </p>
+            )}
             <AddLine
               label={edl ? 'Add a discipline' : 'Add a vendor package'}
               placeholder={edl ? (tree.length === 0 ? 'First discipline, e.g. Process' : 'Discipline name') : (tree.length === 0 ? 'First package name' : 'Package name')}
@@ -659,10 +730,10 @@ function AddLine({
         className={cn('h-11 w-full rounded-xl border-[1.5px] border-primary bg-card px-3.5 text-base outline-none ring-3 ring-ring/20 placeholder:text-muted-foreground/80 md:text-sm', nudge && bad)}
       />
       {nudge && <p className="mt-1.5 text-[13px] font-medium text-bad">{nudge}</p>}
-      <div className="mt-2 flex items-center gap-2">
-        {next && <span className="min-w-0 truncate font-mono text-xs text-foreground/70"><b className="font-semibold text-foreground">{next}</b> next</span>}
-        <Button variant="ghost" className="btn-cancel ml-auto h-9" onClick={close}>Cancel</Button>
-        <Button className="h-9 min-w-20" onClick={() => put(text)}>Add</Button>
+      {next && <p className="mt-2 truncate font-mono text-xs text-foreground/70"><b className="font-semibold text-foreground">{next}</b> next</p>}
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
+        <Button variant="ghost" className="btn-cancel h-11 w-full rounded-xl text-[15px]" onClick={close}>Cancel</Button>
+        <Button className="h-11 w-full rounded-xl text-[15px]" onClick={() => put(text)}>Add</Button>
       </div>
     </div>
   );
@@ -742,12 +813,12 @@ function NumberCard({
         {mains.length === 0 ? (
           <p className="mt-2 text-[13px] text-foreground/65">Each discipline gets a code here as soon as you add it.</p>
         ) : (
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <div className="mt-2.5 grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
             {mains.map((m) => {
               const stored = rule.disciplines[m];
               const blank = stored !== undefined && !stored.trim();
               return (
-                <label key={m} className={cn('flex h-11 min-w-0 items-center gap-2 rounded-xl border bg-card pl-2 pr-3', blank ? 'border-bad bg-bad-soft/40' : 'border-border', overRing(`d:${m}`))}>
+                <label key={m} title={m} className={cn('flex min-h-11 min-w-0 items-center gap-2 rounded-xl border bg-card py-1.5 pl-2 pr-3', blank ? 'border-bad bg-bad-soft/40' : 'border-border', overRing(`d:${m}`))}>
                   <input
                     value={stored ?? disciplineFor(m, rule)}
                     onChange={(e) => onRule({ disciplines: { ...rule.disciplines, [m]: take(`d:${m}`, `${m}'s code`, 4, e.target.value) } })}
@@ -756,7 +827,7 @@ function NumberCard({
                     aria-label={`${m} code`}
                     className="h-8 w-12 shrink-0 rounded-lg bg-primary-soft text-center font-mono text-[13px] font-bold text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   />
-                  <span className="min-w-0 break-words text-[13px] leading-tight text-foreground">{m}</span>
+                  <span className="line-clamp-2 min-w-0 break-words text-[13px] leading-tight text-foreground">{m}</span>
                 </label>
               );
             })}
@@ -773,9 +844,9 @@ function NumberCard({
       <div className="border-t border-border/70 pt-4">
         <h3 className="text-[13.5px] font-bold text-foreground">Types</h3>
           {/* The Disciplines tile, exactly: two looks for one kind of box read as two kinds of thing. */}
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <div className="mt-2.5 grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
             {types.map((t) => (
-              <label key={t} className={cn('flex h-11 min-w-0 items-center gap-2 rounded-xl border border-border bg-card pl-2 pr-3', overRing(`t:${t}`))}>
+              <label key={t} title={t} className={cn('flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-border bg-card py-1.5 pl-2 pr-3', overRing(`t:${t}`))}>
                 <input
                   value={rule.types[t] ?? typeFor(t, rule)}
                   onChange={(e) => onRule({ types: { ...rule.types, [t]: take(`t:${t}`, `${t}'s type code`, 3, e.target.value) } })}
@@ -784,7 +855,7 @@ function NumberCard({
                   aria-label={`${t} type code`}
                   className="h-8 w-12 shrink-0 rounded-lg bg-primary-soft text-center font-mono text-[13px] font-bold text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 />
-                <span className="min-w-0 break-words text-[13px] leading-tight text-foreground">{t}</span>
+                <span className="line-clamp-2 min-w-0 break-words text-[13px] leading-tight text-foreground">{t}</span>
               </label>
             ))}
           </div>

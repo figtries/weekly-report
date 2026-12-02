@@ -6,8 +6,9 @@ import { RegisterSetup } from '@/components/dokumen/RegisterSetup';
 import { SummaryScreen } from '@/components/dokumen/SummaryScreen';
 import {
   getEngineeringBridge, getNumbering, getObstacles, getRegisterParties, getRegisterShape, getRegisterSummary, getRegisterTree, getWeekMovement,
-  getRegisterSources, getRegisterExisting, getRegisterSettings,
+  getRegisterSources, getRegisterExisting, getRegisterSettings, getActivityLinks, planChangesOf,
 } from '@/lib/register';
+import { PlanSync } from '@/components/dokumen/PlanSync';
 import { getActiveProjectId } from '@/lib/projects';
 
 export const metadata = { title: 'EDL Summary' };
@@ -49,8 +50,11 @@ async function EdlSummaryPageBody({ params }: { params: Promise<{ week: string }
 
   if (!summary) {
     const parties = getRegisterParties(projectId);
+    const links = getActivityLinks(projectId);
+    const changes = planChangesOf(projectId);
     return (
       <RouteTransition id="dokumen-edl-summary">
+        {changes && <PlanSync projectId={projectId} changes={changes} />}
         <RegisterSetup
           // Saved headings come back as fixed rows to keep adding into: the
           // page only becomes the workbench once a document exists.
@@ -64,6 +68,9 @@ async function EdlSummaryPageBody({ params }: { params: Promise<{ week: string }
           settings={getRegisterSettings(projectId, 'edl')}
           sources={getRegisterSources(projectId, 'edl')}
           numbering={getNumbering(projectId, 'edl')}
+          planEngineering={links.planNodes}
+          follows={links.follows}
+          planCats={links.planCats}
         />
       </RouteTransition>
     );

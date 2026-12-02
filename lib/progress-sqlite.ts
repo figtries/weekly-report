@@ -34,6 +34,7 @@ import type { FieldProgressUpdate } from './mutations';
 import type { LeafSnapshot, Milestone, ProgressMethod, WbsItem } from './types';
 import { cascade, type WeekEvidence } from './week-log';
 import { parsePlanWeeks } from './plan-curve';
+import { DC_OVERRIDE, registerActualByWeek } from './register';
 
 type Writer = Pick<typeof db, 'update' | 'insert' | 'delete'>;
 
@@ -236,6 +237,7 @@ export function markNoProgressSqlite(projectId: string, weekNo: number, leafIds:
       if (!item || item.projectId !== projectId) continue;
       const snap = standingAt(projectId, leafId, weekNo);
       writeSnapshot(tx, week.id, item, syncLeafSnapshot(item, snap), at);
+
     }
   });
 }
@@ -269,6 +271,19 @@ export function saveWeekUpdatesSqlite(
       // would see the OLD value (never 'manual'), and a percent typed through
       // the escape hatch would be silently recomputed away on this store.
       writeSnapshot(tx, week.id, item, syncLeafSnapshot(item, snap), at);
+
+      // An activity that follows Document Control: remember what the documents
+      // gave for this week as it was typed over, so the next change there can
+      // take the week back (latest change wins, lib/dashboard-db.ts).
+      const cat = db.select({ c: schema.wbsNodes.linkedCategoryId }).from(schema.wbsNodes)
+        .where(eq(schema.wbsNodes.id, nodeId)).all()[0]?.c;
+      const seen = cat ? registerActualByWeek(projectId, [cat]).get(cat)?.get(weekNo) : undefined;
+      if (seen !== undefined) {
+        tx.insert(schema.auditLog).values({
+          id: crypto.randomUUID(), projectId, entityType: DC_OVERRIDE, entityId: nodeId,
+          field: String(weekNo), oldValue: String(snap.cumProgressPct), newValue: String(seen), at,
+        }).run();
+      }
     }
   });
 }

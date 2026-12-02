@@ -6,9 +6,10 @@ import { RegisterSetup } from '@/components/dokumen/RegisterSetup';
 import { RegisterWorkbench } from '@/components/dokumen/RegisterWorkbench';
 import {
   getNumbering, getObstacles, getRegisterCards, getRegisterParties, getRegisterShape, getRegisterSummary, getRegisterTree, getRegisterSettings, getNextLetterNumbers,
-  getRegisterSources, getRegisterExisting,
+  getRegisterSources, getRegisterExisting, getActivityLinks, planChangesOf,
 } from '@/lib/register';
 import { isAddedStage } from '@/lib/register-shared';
+import { PlanSync } from '@/components/dokumen/PlanSync';
 import { getActiveProjectId } from '@/lib/projects';
 
 export const metadata = { title: 'EDL Data' };
@@ -37,10 +38,14 @@ async function EdlDataPageBody({ params }: { params: Promise<{ week: string }> }
   const summary = shape.documents > 0 ? getRegisterSummary(projectId, 'edl', week) : null;
 
   const parties = getRegisterParties(projectId);
+  const links = getActivityLinks(projectId);
+  const changes = planChangesOf(projectId);
+  const sync = changes && <PlanSync projectId={projectId} changes={changes} />;
 
   if (!summary) {
     return (
       <RouteTransition id="dokumen-edl-data">
+        {sync}
         <RegisterSetup
           // Saved headings come back as fixed rows to keep adding into: the
           // page only becomes the workbench once a document exists.
@@ -54,6 +59,9 @@ async function EdlDataPageBody({ params }: { params: Promise<{ week: string }> }
           settings={getRegisterSettings(projectId, 'edl')}
           sources={getRegisterSources(projectId, 'edl')}
           numbering={getNumbering(projectId, 'edl')}
+          planEngineering={links.planNodes}
+          follows={links.follows}
+          planCats={links.planCats}
         />
       </RouteTransition>
     );
@@ -61,9 +69,11 @@ async function EdlDataPageBody({ params }: { params: Promise<{ week: string }> }
 
   return (
     <RouteTransition id="dokumen-edl-data">
+    {sync}
     <RegisterWorkbench
       projectId={projectId}
       register="edl"
+      links={links}
       tree={getRegisterTree(projectId, 'edl', week)}
       cards={getRegisterCards(projectId, 'edl', week)}
       totalDocuments={summary.documents}

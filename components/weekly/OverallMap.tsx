@@ -6,6 +6,7 @@ import { CalendarClock, Clock, ListChecks, TriangleAlert } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 
 import ActivityPanel from '@/components/weekly/ActivityPanel';
+import type { ActivityLinks } from '@/lib/register-shared';
 import type { CheckReason, ForecastView } from '@/lib/forecast-view';
 import AnimatedNumber from '@/components/ui/AnimatedNumber';
 import { Expand } from '@/components/motion/Expand';
@@ -149,6 +150,7 @@ export default function OverallMap({
   initialItem = null,
   forecast = null,
   figuresReady = false,
+  docLinks = null,
 }: {
   map: MapModel;
   week: number;
@@ -173,6 +175,8 @@ export default function OverallMap({
   forecast?: ForecastView | null;
   /** The weight gate is open, so plan figures may show (lib/weight-gate.ts). */
   figuresReady?: boolean;
+  /** Engineering activities that follow Document Control, and the groups they can follow. */
+  docLinks?: ActivityLinks | null;
 }) {
   // The path down to the item the Check screen pointed at is opened for you,
   // so closing its panel leaves the row itself on screen, not four collapsed
@@ -436,6 +440,7 @@ export default function OverallMap({
         currency={currency}
         forecast={forecast && active ? forecast.leaves[active.id] ?? null : null}
         planReady={figuresReady}
+        docLinks={docLinks}
         onClose={() => {
           setActiveId(null);
           // Drop `?item=` so pressing the same row on Check again is a new arrival.

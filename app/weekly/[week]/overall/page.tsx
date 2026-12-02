@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import LegacyGate from '@/components/projects/LegacyGate';
 import SetupGuideCard from '@/components/weekly/SetupGuideCard';
 import { getOpenProject } from '@/lib/legacy-bridge';
+import { getActivityLinks } from '@/lib/register';
 import { loadWeightsScreen } from '@/lib/weights-screen';
 import { blockingIds, validateWeek } from '@/lib/analysis';
 import { r2 } from '@/lib/figures';
@@ -310,6 +311,7 @@ async function DataOverallPageBody({ params, searchParams }: PageProps) {
           initialItem={initialItem}
           forecast={forecast}
           figuresReady={gate.ok}
+          docLinks={open ? getActivityLinks(open.id) : null}
         />
       </Reveal>
     </div>

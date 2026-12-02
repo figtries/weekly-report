@@ -107,6 +107,13 @@ export function applyKindInPlan(
   return [nodeId, ...reach];
 }
 
+/** A leaf made from outside the planner (an EDL discipline) takes a kind as the plan gives it. */
+export function setLeafKind(nodeId: string, name: string, kindId: string): void {
+  const kind = BUILT_IN_KINDS.find((k) => k.id === kindId);
+  if (!kind) throw new Error('Unknown kind of work');
+  writeLeaf(nodeId, name, kind.id, shapeOf(name, kind));
+}
+
 /**
  * A new row under a heading takes the nearest heading's kind. A construction
  * row's part is never guessed from its siblings: nobody has said it yet, so

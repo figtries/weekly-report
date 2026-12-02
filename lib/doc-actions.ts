@@ -11,6 +11,9 @@ import type { StatusWhere } from './register-status';
 import { isAddedCode, parseCodes } from './register-settings';
 import { writeDraft, type DraftGroup } from './register-seed';
 import type { DocStage, RegisterKind } from './schema';
+import { EDL_MODE, getEdlFollow, planChangesOf, planEngineeringTree } from './register';
+import { addRowAction } from './sheet-structure';
+import { setLeafKind } from './kind-plan';
 
 /**
  * The register's write path — the thing item 15 exists for.
@@ -88,6 +91,10 @@ function refreshRegister() {
   // into the static shell (see lib/sqlite.ts), so nothing here carries a cache
   // tag to expire — the route itself is what has to be rebuilt.
   revalidatePath('/dokumen', 'layout');
+  // Engineering in Data Overall can follow a group here, so every weekly
+  // figure and the dashboard read these documents too.
+  revalidatePath('/weekly', 'layout');
+  revalidatePath('/');
 }
 
 /* ------------------------------------------------------------ one stage */
@@ -415,7 +422,11 @@ export async function addFromDraft(input: {
 }): Promise<ActionResult> {
   await beforeWrite();
   try {
+    const edlIds = () => db.select({ id: schema.docCategories.id }).from(schema.docCategories)
+      .where(and(eq(schema.docCategories.projectId, input.projectId), eq(schema.docCategories.register, 'edl'))).all().map((c) => c.id);
+    const before = input.register === 'edl' && getEdlFollow(input.projectId).follows ? new Set(edlIds()) : null;
     const written = writeDraft(input);
+    if (before) await planNewDisciplines(input.projectId, before);
     refreshRegister();
     return { ok: true, changed: written.documents + written.updated };
   } catch (err) {
@@ -620,7 +631,12 @@ export async function deleteCategory(input: {
       .where(eq(schema.docCategories.parentId, category.id)).all();
     if (children.length > 0) throw new Error('Delete the groups inside it first');
 
-    db.delete(schema.docCategories).where(eq(schema.docCategories.id, category.id)).run();
+    db.transaction((tx) => {
+      // An activity following this group goes back to what was typed for it.
+      tx.update(schema.wbsNodes).set({ linkedCategoryId: null })
+        .where(eq(schema.wbsNodes.linkedCategoryId, category.id)).run();
+      tx.delete(schema.docCategories).where(eq(schema.docCategories.id, category.id)).run();
+    });
     refreshRegister();
     return { ok: true, changed: 1 };
   } catch (err) {
@@ -661,7 +677,7 @@ export async function editSavedHeadings(input: {
       }
       if (ids.length > 0) {
         tx.update(schema.wbsNodes)
-          .set({ progressMethod: 'lumpsum', linkedCategoryId: null, linkedStage: null })
+          .set({ linkedCategoryId: null, linkedStage: null })
           .where(inArray(schema.wbsNodes.linkedCategoryId, ids)).run();
         tx.delete(schema.documents).where(inArray(schema.documents.categoryId, ids)).run();
         tx.delete(schema.docCategories).where(inArray(schema.docCategories.id, ids)).run();
@@ -683,6 +699,189 @@ function categoryCode(name: string, taken: Set<string>): string {
   let n = 2;
   while (taken.has(code)) { code = `${base}-${n}`; n += 1; }
   return code;
+}
+
+/**
+ * Every heading and activity of the plan's engineering with no discipline gets
+ * one, nested as in Projects and linked (`planEngineeringTree`). A free
+ * discipline of the same name under the same parent is linked rather than made
+ * twice. Nothing moves in Data Overall until a discipline holds a document
+ * (`registerActualByWeek` counts only groups with documents).
+ */
+function linkPlanEngineering(projectId: string, only?: Set<string>): void {
+  const nodes = db.select().from(schema.wbsNodes).where(eq(schema.wbsNodes.projectId, projectId)).all();
+  const cats = db.select().from(schema.docCategories)
+    .where(and(eq(schema.docCategories.projectId, projectId), eq(schema.docCategories.register, 'edl'))).all();
+  const catIds = new Set(cats.map((c) => c.id));
+  const tree = planEngineeringTree(nodes);
+  const catOf = new Map(tree.flatMap(({ node }) =>
+    node.linkedCategoryId && catIds.has(node.linkedCategoryId) ? [[node.id, node.linkedCategoryId] as const] : []));
+  const used = new Set(nodes.map((n) => n.linkedCategoryId).filter(Boolean));
+  const codes = new Set(cats.map((c) => c.code));
+  let order = cats.reduce((a, c) => Math.max(a, c.order), -1);
+
+  db.transaction((tx) => {
+    for (const { node, parentId } of tree) {
+      if (catOf.has(node.id) || (only && !only.has(node.id))) continue;
+      const parentCat = parentId ? catOf.get(parentId) ?? null : null;
+      const name = node.deskripsi.trim();
+      let id = cats.find((c) => (c.parentId ?? null) === parentCat && c.name.toLowerCase() === name.toLowerCase() && !used.has(c.id))?.id;
+      if (!id) {
+        id = randomUUID();
+        const code = categoryCode(name, codes);
+        codes.add(code);
+        order += 1;
+        tx.insert(schema.docCategories).values({
+          id, projectId, register: 'edl', parentId: parentCat, code, name, order,
+        }).run();
+      }
+      catOf.set(node.id, id);
+      used.add(id);
+      tx.update(schema.wbsNodes).set({ linkedCategoryId: id }).where(eq(schema.wbsNodes.id, node.id)).run();
+    }
+  });
+}
+
+/**
+ * A MAIN discipline made in Document Control while the EDL follows the plan is
+ * added to Projects as an Engineering activity and linked, so Data Overall
+ * counts its documents (2 Dec 2026, "nambah di edl nambah juga di projects").
+ * It goes after the last of the plan's engineering, beside it, through the
+ * planner's own Add row (dates and weights as any new row: no budget yet). A
+ * sub-discipline stays Document Control's and counts towards its parent. The
+ * new activity is written into the plan as taken in, so the banner never
+ * offers it as a change.
+ */
+async function planNewDisciplines(projectId: string, before: Set<string>): Promise<void> {
+  const fresh = db.select().from(schema.docCategories)
+    .where(and(eq(schema.docCategories.projectId, projectId), eq(schema.docCategories.register, 'edl'))).all()
+    .filter((c) => !c.parentId && !before.has(c.id)).sort((a, b) => a.order - b.order);
+  for (const c of fresh) {
+    const tree = planEngineeringTree(db.select().from(schema.wbsNodes).where(eq(schema.wbsNodes.projectId, projectId)).all());
+    const anchor = tree.filter((t) => t.parentId === null).at(-1)?.node.id ?? null;
+    const row = await addRowAction(projectId, { afterNodeId: anchor, name: c.name });
+    if (!row.ok || !row.newId) throw new Error(row.ok ? `${c.name} could not be added to Projects` : row.error);
+    setLeafKind(row.newId, c.name, 'engineering');
+    db.update(schema.wbsNodes).set({ linkedCategoryId: c.id }).where(eq(schema.wbsNodes.id, row.newId)).run();
+    const mode = getEdlFollow(projectId);
+    db.insert(schema.auditLog).values({
+      id: randomUUID(), projectId, entityType: EDL_MODE, entityId: projectId, at: new Date().toISOString(),
+      newValue: JSON.stringify({
+        follows: true, fromPlan: [...mode.fromPlan, c.id], was: mode.was,
+        names: { ...(mode.names ?? {}), [row.newId]: c.name.trim() },
+        parents: { ...(mode.parents ?? {}), [row.newId]: null },
+      }),
+    }).run();
+  }
+}
+
+/** Writes the EDL's mode, with the disciplines the plan's engineering holds now. */
+function writeEdlMode(projectId: string, follows: boolean, was: Record<string, string> = {}): void {
+  const tree = follows ? planEngineeringTree(db.select().from(schema.wbsNodes).where(eq(schema.wbsNodes.projectId, projectId)).all()) : [];
+  const fromPlan = tree.flatMap(({ node }) => (node.linkedCategoryId ? [node.linkedCategoryId] : []));
+  // The plan as taken in, so only a later change IN PROJECTS is offered.
+  const names = Object.fromEntries(tree.map(({ node }) => [node.id, node.deskripsi.trim()]));
+  const parents = Object.fromEntries(tree.map(({ node, parentId }) => [node.id, parentId]));
+  db.insert(schema.auditLog).values({
+    id: randomUUID(), projectId, entityType: EDL_MODE, entityId: projectId,
+    newValue: JSON.stringify({ follows, fromPlan, was, names, parents }), at: new Date().toISOString(),
+  }).run();
+}
+
+/**
+ * The EDL follows the plan's engineering, or keeps its own disciplines
+ * (2 Dec 2026). Following makes one discipline per engineering activity and
+ * links each, so its documents give that activity's percent in Data Overall.
+ * Stopping unlinks every one: Data Overall goes back to what was typed, and no
+ * discipline or document is removed.
+ */
+export async function setEdlFollow(input: { projectId: string; follows: boolean }): Promise<ActionResult> {
+  await beforeWrite();
+  try {
+    const ids = db.select({ id: schema.docCategories.id }).from(schema.docCategories)
+      .where(and(eq(schema.docCategories.projectId, input.projectId), eq(schema.docCategories.register, 'edl')))
+      .all().map((c) => c.id);
+    let was: Record<string, string> = {};
+    if (input.follows) {
+      // Back to following: each row takes back the discipline it had, even if
+      // it was renamed meanwhile, before anything is matched by name.
+      const prior = getEdlFollow(input.projectId).was;
+      const live = new Set(ids);
+      const engineering = new Set(planEngineeringTree(db.select().from(schema.wbsNodes)
+        .where(eq(schema.wbsNodes.projectId, input.projectId)).all()).map((t) => t.node.id));
+      const taken = new Set(db.select({ c: schema.wbsNodes.linkedCategoryId }).from(schema.wbsNodes)
+        .where(eq(schema.wbsNodes.projectId, input.projectId)).all().map((r) => r.c).filter(Boolean));
+      db.transaction((tx) => {
+        for (const [nodeId, catId] of Object.entries(prior)) {
+          if (!engineering.has(nodeId) || !live.has(catId) || taken.has(catId)) continue;
+          taken.add(catId);
+          tx.update(schema.wbsNodes).set({ linkedCategoryId: catId })
+            .where(and(eq(schema.wbsNodes.id, nodeId), eq(schema.wbsNodes.projectId, input.projectId))).run();
+        }
+      });
+      linkPlanEngineering(input.projectId);
+    } else if (ids.length) {
+      // Remembered, so following again gives every row its own discipline back.
+      was = Object.fromEntries(db.select().from(schema.wbsNodes)
+        .where(and(eq(schema.wbsNodes.projectId, input.projectId), inArray(schema.wbsNodes.linkedCategoryId, ids))).all()
+        .map((n) => [n.id, n.linkedCategoryId!]));
+      db.update(schema.wbsNodes).set({ linkedCategoryId: null })
+        .where(and(eq(schema.wbsNodes.projectId, input.projectId), inArray(schema.wbsNodes.linkedCategoryId, ids))).run();
+    }
+    writeEdlMode(input.projectId, input.follows, was);
+    refreshRegister();
+    return { ok: true, changed: 1 };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Takes in what changed in the plan's engineering (`planChangesOf`), once
+ * Document Control said Update: new activities get their discipline, renamed
+ * ones rename it, and a discipline whose activity left the plan is removed
+ * only while it is empty. One that holds documents stays, unlinked, for the
+ * team to decide.
+ */
+export async function applyPlanChanges(input: { projectId: string }): Promise<ActionResult> {
+  await beforeWrite();
+  try {
+    const changes = planChangesOf(input.projectId);
+    if (!changes) throw new Error('This EDL keeps its own disciplines');
+    // Only what is new in Projects: a discipline Document Control removed stays removed.
+    linkPlanEngineering(input.projectId, new Set(changes.added.map((a) => a.nodeId)));
+    const moved = new Set(changes.moved.map((m) => m.categoryId));
+    db.transaction((tx) => {
+      for (const r of changes.renamed) {
+        tx.update(schema.docCategories).set({ name: r.to }).where(eq(schema.docCategories.id, r.categoryId)).run();
+      }
+      // Nesting follows the plan's, read after the new disciplines exist.
+      const nodes = tx.select().from(schema.wbsNodes).where(eq(schema.wbsNodes.projectId, input.projectId)).all();
+      const catOfNode = new Map(nodes.map((n) => [n.id, n.linkedCategoryId]));
+      for (const { node, parentId } of planEngineeringTree(nodes)) {
+        if (!node.linkedCategoryId || !moved.has(node.linkedCategoryId)) continue;
+        tx.update(schema.docCategories).set({ parentId: parentId ? catOfNode.get(parentId) ?? null : null })
+          .where(eq(schema.docCategories.id, node.linkedCategoryId)).run();
+      }
+      // Deepest first, so an emptied heading can go after its children.
+      const depth = (id: string): number => {
+        const c = tx.select().from(schema.docCategories).where(eq(schema.docCategories.id, id)).all()[0];
+        return c?.parentId ? 1 + depth(c.parentId) : 0;
+      };
+      for (const r of [...changes.removed].sort((x, y) => depth(y.categoryId) - depth(x.categoryId))) {
+        tx.update(schema.wbsNodes).set({ linkedCategoryId: null }).where(eq(schema.wbsNodes.linkedCategoryId, r.categoryId)).run();
+        const children = tx.select().from(schema.docCategories).where(eq(schema.docCategories.parentId, r.categoryId)).all();
+        if (r.documents === 0 && children.length === 0) {
+          tx.delete(schema.docCategories).where(eq(schema.docCategories.id, r.categoryId)).run();
+        }
+      }
+    });
+    writeEdlMode(input.projectId, true);
+    refreshRegister();
+    return { ok: true, changed: changes.added.length + changes.renamed.length + changes.moved.length + changes.removed.length };
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 export async function addCategory(input: {
@@ -760,69 +959,6 @@ export async function deleteDocument(input: {
     db.delete(schema.documents).where(eq(schema.documents.id, doc.id)).run();
     refreshRegister();
     return { ok: true, changed: 1 };
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-/* ----------------------------------------------------- linking to the WBS */
-
-export interface LinkInput {
-  projectId: string;
-  /** The discipline branch — `Detail Engineering › Electrical`. */
-  nodeId: string;
-  categoryId: string;
-  on: boolean;
-}
-
-/**
- * Point a discipline's engineering leaves at the register, or take them back.
- *
- * Nothing is copied. The leaf's method becomes `linked` and it names the
- * category it reads; the percentage is worked out when it is asked for. So the
- * switch is reversible at no cost — turning it off restores exactly the figures
- * that were there before, because they were never overwritten. That matters
- * here more than anywhere: this register is thirty weeks older than the report
- * it would feed, so the switch is off until a register of the same vintage
- * arrives.
- */
-export async function setDisciplineLink(input: LinkInput): Promise<ActionResult> {
-  await beforeWrite();
-  try {
-    const leaves = db.select().from(schema.wbsNodes)
-      .where(and(eq(schema.wbsNodes.parentId, input.nodeId), eq(schema.wbsNodes.isLeaf, true)))
-      .all();
-    if (leaves.length === 0) throw new Error('This discipline has no engineering leaves');
-
-    const category = db.select().from(schema.docCategories)
-      .where(and(
-        eq(schema.docCategories.id, input.categoryId),
-        eq(schema.docCategories.projectId, input.projectId),
-      )).all()[0];
-    if (!category) throw new Error('Register category not found');
-
-    let changed = 0;
-    db.transaction((tx) => {
-      for (const leaf of leaves) {
-        const stage = leaf.deskripsi.trim().toUpperCase().replace('-', '_') as DocStage;
-        if (!(STAGE_ORDER as DocStage[]).includes(stage)) continue;
-
-        tx.update(schema.wbsNodes)
-          .set(input.on
-            ? { progressMethod: 'linked', linkedCategoryId: category.id, linkedStage: stage }
-            // Back to how the workbook measured it. The stored weekly figures
-            // were never touched, so they are still exactly what they were.
-            : { progressMethod: 'lumpsum', linkedCategoryId: null, linkedStage: null })
-          .where(eq(schema.wbsNodes.id, leaf.id))
-          .run();
-        changed += 1;
-      }
-    });
-
-    refreshRegister();
-    // The weekly report reads these leaves too.
-    revalidatePath('/weekly', 'layout');
-    return { ok: true, changed };
   } catch (err) {
     return fail(err);
   }

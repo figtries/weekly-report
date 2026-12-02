@@ -405,6 +405,46 @@ export interface EngineeringBridge {
   documents: number;
 }
 
+/**
+ * Data Overall ↔ Document Control (2 Dec 2026): an engineering activity can
+ * take its percent from one EDL group. The link is `wbs_nodes.linked_category_id`;
+ * the activity's own method is left alone, so unlinking gives back exactly what
+ * was typed. Both screens read these three lists, so they show the same link.
+ */
+/**
+ * The last figure Data Overall typed over a linked activity, against what the
+ * documents give for that week now. `active` while the documents still give
+ * what they gave when it was typed: the latest change wins, either side.
+ */
+export interface LinkNote { week: number; typed: number; docs: number; active: boolean }
+
+/** What changed in the plan's engineering since the EDL last followed it. */
+export interface PlanChanges {
+  /** `children`: how many of its rows come with it, 0 for an activity. */
+  added: { nodeId: string; name: string; children: number }[];
+  renamed: { categoryId: string; from: string; to: string }[];
+  /** Indented or outdented in the plan: `under` is the new parent's name, null for the top. */
+  moved: { categoryId: string; name: string; under: string | null }[];
+  removed: { categoryId: string; name: string; documents: number }[];
+}
+
+export interface ActivityLinks {
+  /** The EDL follows the plan's engineering (set in Document Control's Setup). */
+  follows: boolean;
+  /** Headings and activities the plan's engineering holds, as the EDL would mirror them. */
+  planNodes: number;
+  /** While following: the groups a plan heading or activity is linked to. Named and removed in Projects only. */
+  planCats: string[];
+  /** While following: activities new in Projects that Document Control has not taken in yet. */
+  waiting: string[];
+  /** By leaf id: the group it follows. */
+  links: Record<string, { categoryId: string; label: string; documents: number; note?: LinkNote }>;
+  /** Every EDL group, with the activity it reports in, if any. */
+  groups: { id: string; label: string; documents: number; leafId: string | null }[];
+  /** Every engineering activity, with the group it follows, if any. */
+  activities: { id: string; code: string; name: string; categoryId: string | null }[];
+}
+
 export interface DisciplineLink {
   nodeId: string;
   name: string;

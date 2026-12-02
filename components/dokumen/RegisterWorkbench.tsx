@@ -3,9 +3,11 @@
 import { startTransition, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, FilePlus2, FolderPlus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, FilePlus2, FolderPlus, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
 
 import { addCategory, addDocument, deleteCategory, renameCategory } from '@/lib/doc-actions';
+import type { ActivityLinks } from '@/lib/register-shared';
 import { knownDiscipline, nextNumber, defaultRule, type NumberingRule } from '@/lib/register-numbering';
 import {
   REGISTER_INFO, isDone, needsAction, withUs, type DocumentCard, dataGroups, type DataGroup, type Obstacle, type RegisterNode, type RegisterSource,
@@ -73,8 +75,8 @@ const phoneCard = 'overflow-hidden rounded-[22px] bg-card shadow-[0_0_0_1px_rgba
 const COLS = 'md:grid-cols-[2.25rem_10.5rem_minmax(0,1fr)_3.5rem_4rem_8.5rem_6.5rem] xl:grid-cols-[2.25rem_11rem_minmax(0,1fr)_2.75rem_3.5rem_4rem_9.5rem_6.5rem_8rem]';
 
 export function RegisterWorkbench({
-  projectId, register, tree, cards, totalDocuments, clientName, contractorName,
-  numbering, sources, settings, nextLetters, overview,
+  projectId, register, tree, cards, totalDocuments, weekNo, clientName, contractorName,
+  numbering, sources, settings, nextLetters, overview, links = null,
 }: {
   projectId: string;
   register: RegisterKind;
@@ -94,6 +96,8 @@ export function RegisterWorkbench({
   nextLetters: { out: string; in: string };
   /** The register's own figures, for the phone's top card. */
   overview: { actual: number; plan: number | null; stages: { stage: DocStage; reached: number }[] };
+  /** EDL only: which Data Overall activity each group reports in. */
+  links?: ActivityLinks | null;
 }) {
   const edl = register === 'edl';
   const info = REGISTER_INFO[register];
@@ -101,6 +105,13 @@ export function RegisterWorkbench({
   const other = edl ? 'client' : 'vendor';
 
   const groups = useMemo(() => dataGroups(tree), [tree]);
+  const reportsIn = (groupId: string) => links?.activities.find((a) => a.categoryId === groupId) ?? null;
+  /** Data Overall typed over this group's activity, and the documents have not moved since. */
+  const typedOver = (groupId: string) => {
+    const a = reportsIn(groupId);
+    const n = a ? links?.links[a.id]?.note : undefined;
+    return n?.active ? n : null;
+  };
 
   const all = useMemo(() => groups.flatMap((g) => cards[g.id] ?? []), [groups, cards]);
   // Done is a GROUP at 100%: a group with one document still out read 86.7%
@@ -197,6 +208,9 @@ export function RegisterWorkbench({
         existing={existing}
         numbering={numbering}
         sources={sources}
+        planEngineering={links?.planNodes ?? 0}
+        follows={links?.follows ?? false}
+        planCats={links?.planCats ?? []}
         onClose={() => setBuilding(false)}
       />
     );
@@ -385,6 +399,27 @@ export function RegisterWorkbench({
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums md:ml-auto md:pl-2">{docs.length} docs</span>
                   </button>
+                  {reportsIn(g.id) && (
+                    // The other half of the link Data Overall shows: this group's
+                    // percent IS that activity's, every week.
+                    <Link href={`/weekly/${weekNo}/overall?item=${encodeURIComponent(reportsIn(g.id)!.id)}`}
+                      className="order-last inline-flex min-w-0 max-w-full basis-full items-center gap-1.5 text-[12.5px] font-medium text-primary md:order-none md:ml-3 md:basis-auto md:shrink">
+                      <Link2 className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">In Data Overall · {reportsIn(g.id)!.name}</span>
+                    </Link>
+                  )}
+                  {!reportsIn(g.id) && links?.planCats.includes(g.id) && (
+                    <span className="order-last inline-flex min-w-0 max-w-full basis-full items-center gap-1.5 text-[12.5px] font-medium text-primary md:order-none md:ml-3 md:basis-auto md:shrink">
+                      <Link2 className="h-3.5 w-3.5 shrink-0" /><span className="truncate">Linked</span>
+                    </span>
+                  )}
+                  {typedOver(g.id) && (
+                    // The latest change wins: Data Overall typed after the
+                    // documents last moved, so its figure is the one counted.
+                    <span className="order-last basis-full rounded-lg bg-warn-soft px-2.5 py-1.5 text-[12.5px] font-medium leading-snug text-warn md:order-none md:ml-3 md:basis-auto">
+                      Data Overall set week {typedOver(g.id)!.week} to {typedOver(g.id)!.typed.toFixed(1)}%. The documents give {typedOver(g.id)!.docs.toFixed(1)}%. The next change here takes it back.
+                    </span>
+                  )}
                   <span className="shrink-0 text-[20px] font-semibold leading-none tracking-[-0.02em] text-foreground tabular-nums md:hidden">
                     {g.actual.toFixed(1)}<span className="text-xs text-muted-foreground">%</span>
                   </span>
@@ -642,8 +677,10 @@ function AddLine({
             <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[12.5px] font-semibold text-foreground tabular-nums">{preview}</span>
           </span>
         )}
-        <Button variant="ghost" className="btn-cancel ml-auto h-9" onClick={onClose}>Cancel</Button>
-        <Button className="h-9 min-w-20" disabled={pending} onClick={() => put(text)}>{pending ? 'Adding…' : 'Add'}</Button>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
+        <Button variant="ghost" className="btn-cancel h-11 w-full rounded-xl text-[15px]" onClick={onClose}>Cancel</Button>
+        <Button className="h-11 w-full rounded-xl text-[15px]" disabled={pending} onClick={() => put(text)}>{pending ? 'Adding…' : 'Add'}</Button>
       </div>
     </div>
   );

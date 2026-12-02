@@ -1173,6 +1173,34 @@ not framer-motion: its `initial` clip shipped hidden in the server HTML and held
 the route's view transition at frame zero, so headless Chrome never painted the
 Summary. That is the "entrance is a keyframe" rule above, proved again.
 
+**Engineering in Data Overall follows the EDL, when the EDL follows the plan**
+(2 Dec 2026, spec `docs/superpowers/specs/2026-12-02-data-overall-links-document-control-design.md`).
+The choice is Document Control's and is for the whole EDL (Setup › Disciplines):
+following mirrors the plan's engineering, NESTED AS IN PROJECTS
+(`planEngineeringTree`): every Engineering activity, and every heading whose
+activities are ALL Engineering (kinds on headings are not trusted: Merbau's
+sub-headings have none), LESS THE TOP ENGINEERING HEADING, one level only:
+what it holds is the EDL's main disciplines ("judul utama g usah masuk"),
+anything deeper follows nested; each linked through `wbs_nodes.linked_category_id`
+(headings too). PROJECTS IS ONLY THE STARTING POINT ("projects itu hanya jadi
+acuan"): Document Control renames, adds and removes disciplines freely, and a
+change made there is never offered back. The banner (Update / Later) offers only
+what changed IN PROJECTS since the last Update, against the plan as then taken
+in (`names` / `parents` in the `edl_mode` row), never applied behind anyone's
+back. Data Overall shows the Document Control card only for a linked activity or
+one new in Projects and not yet taken in. A MAIN discipline added in Document
+Control while following becomes an Engineering activity in Projects, linked
+(`planNewDisciplines` in `lib/doc-actions.ts`, through the planner's own
+`addRowAction`, after the last of the plan's engineering; no budget, like any new
+row). A sub-discipline stays Document Control's. Data Overall has
+no link control. A linked activity's actual is the discipline's documents
+(`registerActualByWeek`, every week), a discipline with no documents leaves the
+typed figure alone, and the plan stays the plan's dates. Data Overall may still
+type over a week: THE LATEST CHANGE WINS, judged by comparing the documents'
+figure now with the one recorded when it was typed (`dc_override` in
+`audit_log`), and both screens say which one is counted. The mode is
+`edl_mode` in `audit_log`: no new table, so nothing to migrate.
+
 # One boundary above a page, never a stack
 
 **A route may have ONE `<Suspense>` between the shell and the page that

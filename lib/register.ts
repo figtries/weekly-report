@@ -27,7 +27,7 @@
  * Percentages are 0..100 throughout. Every read is synchronous — see the note
  * at the top of `lib/sqlite.ts`.
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 
 import { db, schema } from './sqlite';
 import {
@@ -35,7 +35,7 @@ import {
   type DocumentCard, type LogEvent, type Obstacle,
   type ObstacleKind, type RegisterNode, type RegisterSummary, type StageReach,
   type LinkStage, type Trend, type WeekPoint, type DisciplineLink,
-  type EngineeringBridge, type Movement, type WeekMovement, type RegisterSource,
+  type EngineeringBridge, type Movement, type WeekMovement, type RegisterSource, type ActivityLinks, type LinkNote, type PlanChanges,
 } from './register-shared';
 import { kindOf, type ExistingNode, type OutlineNode } from './builder-model';
 import { deriveInitial } from './initial';
@@ -1174,6 +1174,250 @@ export function getEngineeringBridge(projectId: string, week?: number): Engineer
     disciplines: links.length,
     linked,
     documents: loaded.documents.length,
+  };
+}
+
+/* ------------------------------------- Data Overall reads Document Control */
+
+/** Every category's documents, its sub-groups' included. */
+function subtreeDocsOf(loaded: Loaded, categoryId: string): DocumentRow[] {
+  const out = (loaded.docsByCategory.get(categoryId) ?? []).slice();
+  for (const c of loaded.categories) if (c.parentId === categoryId) out.push(...subtreeDocsOf(loaded, c.id));
+  return out;
+}
+
+/**
+ * The EDL group's percent at the end of every project week, the same
+ * `percentOf` Document Control prints. Past weeks are counted from the dates,
+ * so a linked activity's history is the register's, not what was typed.
+ */
+export function registerActualByWeek(projectId: string, categoryIds: string[]): Map<string, Map<number, number>> {
+  const out = new Map<string, Map<number, number>>();
+  if (categoryIds.length === 0) return out;
+  const loaded = loadRegister(projectId, 'edl');
+  if (!loaded) return out;
+  for (const id of categoryIds) {
+    // A group with no documents yet has nothing to count: it is left out, and
+    // the activity keeps what was typed until the first document arrives.
+    const docs = subtreeDocsOf(loaded, id);
+    if (docs.length === 0) continue;
+    const byWeek = new Map<number, number>();
+    for (const w of loaded.weeks) byWeek.set(w.weekNo, percentOf(docs, loaded, w.weekNo));
+    out.set(id, byWeek);
+  }
+  return out;
+}
+
+/*
+ * Two facts this feature keeps in `audit_log` rather than in a table of its
+ * own (a new table is a deployment question, see AGENTS.md):
+ *   edl_mode     whether the EDL follows the plan, and which disciplines it made
+ *   dc_override  a figure Data Overall typed over a linked activity, with what
+ *                the documents gave for that week at that moment
+ * Each is read latest-first. Rows are stamped with an ISO time so they order.
+ */
+export const EDL_MODE = 'edl_mode';
+export const DC_OVERRIDE = 'dc_override';
+
+/**
+ * Whether the EDL follows the plan's engineering, and the disciplines that made.
+ * `names` and `parents` are the plan as the EDL last took it in, so the
+ * banner offers only what changed IN PROJECTS since: Projects is the starting
+ * point and Document Control may rename, add and remove as it likes (2 Dec
+ * 2026, "projects itu hanya jadi acuan"). Null on a row written before them.
+ */
+export function getEdlFollow(projectId: string): {
+  follows: boolean; fromPlan: string[]; was: Record<string, string>;
+  names: Record<string, string> | null; parents: Record<string, string | null> | null;
+} {
+  const row = db.select().from(schema.auditLog)
+    .where(and(eq(schema.auditLog.projectId, projectId), eq(schema.auditLog.entityType, EDL_MODE)))
+    .orderBy(desc(schema.auditLog.at)).limit(1).all()[0];
+  if (!row?.newValue) return { follows: false, fromPlan: [], was: {}, names: null, parents: null };
+  const v = JSON.parse(row.newValue) as {
+    follows?: boolean; fromPlan?: string[]; was?: Record<string, string>;
+    names?: Record<string, string>; parents?: Record<string, string | null>;
+  };
+  return { follows: !!v.follows, fromPlan: v.fromPlan ?? [], was: v.was ?? {}, names: v.names ?? null, parents: v.parents ?? null };
+}
+
+type Override = { typed: number; seen: number; at: string };
+
+/** Data Overall's typed figures over linked activities, latest per leaf and week. */
+export function linkOverrides(projectId: string): Map<string, Map<number, Override>> {
+  const rows = db.select().from(schema.auditLog)
+    .where(and(eq(schema.auditLog.projectId, projectId), eq(schema.auditLog.entityType, DC_OVERRIDE)))
+    .orderBy(asc(schema.auditLog.at)).all();
+  const out = new Map<string, Map<number, Override>>();
+  for (const r of rows) {
+    const byWeek = out.get(r.entityId) ?? new Map<number, Override>();
+    byWeek.set(Number(r.field), { typed: Number(r.oldValue), seen: Number(r.newValue), at: r.at });
+    out.set(r.entityId, byWeek);
+  }
+  return out;
+}
+
+/** The documents have not moved since the figure was typed over them. */
+export const stillOverrides = (o: Override | undefined, docs: number | undefined): boolean =>
+  o !== undefined && docs !== undefined && Math.abs(o.seen - docs) < 1e-6;
+
+function latestNote(byWeek: Map<number, Override> | undefined, figures: Map<number, number> | undefined): LinkNote | undefined {
+  if (!byWeek || !figures) return undefined;
+  let best: [number, Override] | null = null;
+  for (const e of byWeek) if (!best || e[1].at > best[1].at) best = e;
+  if (!best) return undefined;
+  const [week, o] = best;
+  const docs = figures.get(week) ?? 0;
+  return { week, typed: o.typed, docs, active: stillOverrides(o, docs) };
+}
+
+type WbsRow = typeof schema.wbsNodes.$inferSelect;
+
+/**
+ * The plan's engineering as the EDL mirrors it (2 Dec 2026): every activity
+ * whose kind is Engineering, and every heading whose activities are ALL
+ * Engineering, nested exactly as in Projects. A heading that also holds other
+ * work (SPK-001 holding procurement and construction) is not taken; its
+ * engineering heading becomes a top discipline instead. Kinds on headings are
+ * not trusted, since a sub-heading is often left without one. Parents come
+ * before their children.
+ *
+ * The TOP engineering heading is left out, one level only: what sits in it
+ * becomes the EDL's main disciplines and anything deeper follows nested.
+ * "Procurement Material Solar" holding kuy and iuy gave the EDL a discipline
+ * that was only the plan's grouping ("judul utama g usah masuk"), so kuy and
+ * iuy are main disciplines, and Engineering > Process > activities gives
+ * Process with its activities under it.
+ */
+export function planEngineeringTree(nodes: WbsRow[]): { node: WbsRow; parentId: string | null }[] {
+  const kids = new Map<string | null, WbsRow[]>();
+  for (const n of [...nodes].sort((x, y) => x.order - y.order)) {
+    const list = kids.get(n.parentId) ?? [];
+    list.push(n);
+    kids.set(n.parentId, list);
+  }
+  const memo = new Map<string, boolean>();
+  const allEngineering = (n: WbsRow): boolean => {
+    if (memo.has(n.id)) return memo.get(n.id)!;
+    const children = kids.get(n.id) ?? [];
+    const v = n.isLeaf ? n.workKind === 'engineering' : children.length > 0 && children.every(allEngineering);
+    memo.set(n.id, v);
+    return v;
+  };
+  const out: { node: WbsRow; parentId: string | null }[] = [];
+  const walk = (parentId: string | null, mirroredParent: string | null, unwrapped: boolean) => {
+    for (const n of kids.get(parentId) ?? []) {
+      if (!allEngineering(n)) walk(n.id, null, false);
+      else if (mirroredParent === null && !unwrapped && !n.isLeaf) walk(n.id, null, true);
+      else {
+        out.push({ node: n, parentId: mirroredParent });
+        walk(n.id, n.id, unwrapped);
+      }
+    }
+  };
+  walk(null, null, false);
+  return out;
+}
+
+/**
+ * What the plan's engineering says now that the EDL does not yet (2 Dec 2026):
+ * headings or activities with no discipline, disciplines named differently,
+ * disciplines nested differently, and disciplines made from the plan whose row
+ * is gone. Document Control asks before applying any of it. Null while the EDL
+ * keeps its own disciplines.
+ */
+export function planChangesOf(projectId: string): PlanChanges | null {
+  const { follows, fromPlan, names, parents } = getEdlFollow(projectId);
+  if (!follows) return null;
+  const categories = db.select().from(schema.docCategories)
+    .where(and(eq(schema.docCategories.projectId, projectId), eq(schema.docCategories.register, 'edl'))).all();
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const nodes = db.select().from(schema.wbsNodes).where(eq(schema.wbsNodes.projectId, projectId)).all();
+  const nameOf = new Map(nodes.map((n) => [n.id, n.deskripsi.trim()]));
+  const tree = planEngineeringTree(nodes);
+  const docs = db.select({ categoryId: schema.documents.categoryId }).from(schema.documents)
+    .where(and(eq(schema.documents.projectId, projectId), eq(schema.documents.register, 'edl'))).all();
+  const count = (id: string): number =>
+    docs.filter((d) => d.categoryId === id).length + categories.filter((c) => c.parentId === id).reduce((a, c) => a + count(c.id), 0);
+
+  const catOf = new Map(tree.flatMap(({ node }) =>
+    node.linkedCategoryId && byId.has(node.linkedCategoryId) ? [[node.id, node.linkedCategoryId] as const] : []));
+  const kept = new Set(catOf.values());
+  return {
+    // New in Projects since the last Update; one Document Control removed is not offered back.
+    added: tree.filter(({ node }) => !catOf.has(node.id) && !(names && node.id in names))
+      .map(({ node }) => ({ nodeId: node.id, name: node.deskripsi.trim(), children: tree.filter((t) => t.parentId === node.id).length })),
+    renamed: tree.flatMap(({ node }) => {
+      const c = byId.get(catOf.get(node.id) ?? '');
+      // Renamed in the plan since the EDL took it in; a name changed here is the team's own.
+      // A mode row from before names were kept offers no rename until the next Update writes them.
+      const seen = names ? names[node.id] ?? c?.name : node.deskripsi.trim();
+      return c && seen !== node.deskripsi.trim() ? [{ categoryId: c.id, from: c.name, to: node.deskripsi.trim() }] : [];
+    }),
+    moved: tree.flatMap(({ node, parentId }) => {
+      const c = byId.get(catOf.get(node.id) ?? '');
+      if (!c) return [];
+      // Moved in Projects since the last Update, never where Document Control put it.
+      const same = parents
+        ? parents[node.id] === undefined || parents[node.id] === parentId
+        : (c.parentId ?? null) === (parentId ? catOf.get(parentId) ?? '?' : null);
+      return same ? [] : [{ categoryId: c.id, name: c.name, under: parentId ? nameOf.get(parentId) ?? null : null }];
+    }),
+    removed: fromPlan.filter((id) => byId.has(id) && !kept.has(id))
+      .map((id) => ({ categoryId: id, name: byId.get(id)!.name, documents: count(id) })),
+  };
+}
+
+/** The links between engineering activities and EDL groups, for both screens. */
+export function getActivityLinks(projectId: string): ActivityLinks {
+  const categories = db.select().from(schema.docCategories)
+    .where(and(eq(schema.docCategories.projectId, projectId), eq(schema.docCategories.register, 'edl')))
+    .all().sort((a, b) => a.order - b.order);
+  const documents = db.select({ categoryId: schema.documents.categoryId }).from(schema.documents)
+    .where(and(eq(schema.documents.projectId, projectId), eq(schema.documents.register, 'edl'))).all();
+  const own = new Map<string, number>();
+  for (const d of documents) own.set(d.categoryId, (own.get(d.categoryId) ?? 0) + 1);
+  const count = (id: string): number =>
+    (own.get(id) ?? 0) + categories.filter((c) => c.parentId === id).reduce((a, c) => a + count(c.id), 0);
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const labelOf = (c: CategoryRow) => {
+    const parent = c.parentId ? byId.get(c.parentId) : undefined;
+    return parent ? `${parent.name} · ${c.name}` : c.name;
+  };
+
+  const leaves = db.select().from(schema.wbsNodes)
+    .where(and(eq(schema.wbsNodes.projectId, projectId), eq(schema.wbsNodes.isLeaf, true)))
+    .all().sort((a, b) => a.order - b.order);
+  const linkedBy = new Map<string, string>();
+  const links: ActivityLinks['links'] = {};
+  const figures = registerActualByWeek(projectId, [...new Set(leaves.map((l) => l.linkedCategoryId).filter((x): x is string => !!x && byId.has(x)))]);
+  const overrides = linkOverrides(projectId);
+  for (const l of leaves) {
+    const c = l.linkedCategoryId ? byId.get(l.linkedCategoryId) : undefined;
+    if (!c) continue;
+    linkedBy.set(c.id, l.id);
+    links[l.id] = { categoryId: c.id, label: labelOf(c), documents: count(c.id), note: latestNote(overrides.get(l.id), figures.get(c.id)) };
+  }
+
+  // Parents before their sub-groups, so the picker reads as the register does.
+  const ordered: CategoryRow[] = [];
+  const walk = (parentId: string | null) => {
+    for (const c of categories) if (c.parentId === parentId) { ordered.push(c); walk(c.id); }
+  };
+  walk(null);
+
+  const follows = getEdlFollow(projectId).follows;
+  const plan = planEngineeringTree(db.select().from(schema.wbsNodes).where(eq(schema.wbsNodes.projectId, projectId)).all());
+  return {
+    follows,
+    planNodes: plan.length,
+    planCats: follows ? plan.map((p) => p.node.linkedCategoryId).filter((c): c is string => !!c && byId.has(c)) : [],
+    waiting: follows ? planChangesOf(projectId)?.added.map((a) => a.nodeId) ?? [] : [],
+    links,
+    groups: ordered.map((c) => ({ id: c.id, label: labelOf(c), documents: count(c.id), leafId: linkedBy.get(c.id) ?? null })),
+    activities: leaves
+      .filter((l) => l.workKind === 'engineering' || links[l.id])
+      .map((l) => ({ id: l.id, code: l.wbsCode, name: l.deskripsi, categoryId: links[l.id]?.categoryId ?? null })),
   };
 }
 

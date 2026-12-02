@@ -5,9 +5,6 @@ import { RouteTransition } from '@/components/motion/RouteTransition';
 import { getOpenJsonDb } from '@/lib/data';
 import { getCatalogs } from '@/lib/catalogs';
 import CatalogEditor from '@/components/settings/CatalogEditor';
-import { EngineeringSource } from '@/components/settings/EngineeringSource';
-import { getDisciplineLinks, getRegisterSummary } from '@/lib/register';
-import { getActiveProjectId } from '@/lib/projects';
 
 
 export const metadata = { title: 'Project Settings' };
@@ -26,17 +23,10 @@ export default function SettingsPage() {
 }
 
 async function SettingsBody() {
-  // The open project comes from a cookie now, so this is a per-request read
-  // and cannot be baked into a shell. See lib/projects.ts.
-  const projectId = (await getActiveProjectId()) ?? '';
   // This project's own lists, not the one set the file used to share out. See
   // getOpenJsonDb in lib/data.ts.
   const db = await getOpenJsonDb();
   const cat = getCatalogs(db);
-  // Left at its own last movement rather than a chosen week: this decides where
-  // a number comes from, so what matters is what the register currently knows.
-  const edl = getRegisterSummary(projectId, 'edl');
-  const disciplines = edl ? getDisciplineLinks(projectId) : [];
 
   return (
     <RouteTransition id="settings">
@@ -52,13 +42,6 @@ async function SettingsBody() {
       </header>
 
       <div className="space-y-4">
-        {edl && disciplines.length > 0 && (
-          <EngineeringSource
-            projectId={projectId}
-            disciplines={disciplines}
-            registerDate={edl.evidenceDate}
-          />
-        )}
         {/* THE LISTS BELONG TO A PROJECT, and now they actually do. They live
             in db.json, which used to hand every project the same record — so
             under any other project these were somebody else's lists, and
