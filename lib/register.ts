@@ -229,7 +229,7 @@ function planPercentOf(docs: DocumentRow[], loaded: Loaded, upToWeek: number): n
   return anyPlan ? total : null;
 }
 
-function trendOf(deviation: number | null): Trend {
+export function trendOf(deviation: number | null): Trend {
   if (deviation === null) return 'unplanned';
   if (deviation >= 1) return 'ahead';
   if (deviation >= -1) return 'on-track';

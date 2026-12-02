@@ -10,6 +10,7 @@ import {
 } from '@/lib/register';
 import { PlanSync } from '@/components/dokumen/PlanSync';
 import { getActiveProjectId } from '@/lib/projects';
+import { withPlanFromProjects } from '@/lib/edl-plan';
 
 export const metadata = { title: 'EDL Summary' };
 
@@ -46,9 +47,9 @@ async function EdlSummaryPageBody({ params }: { params: Promise<{ week: string }
   // and cannot be baked into a shell. See lib/projects.ts.
   const projectId = (await getActiveProjectId()) ?? '';
   const shape = getRegisterShape(projectId, 'edl');
-  const summary = shape.documents > 0 ? getRegisterSummary(projectId, 'edl', week) : null;
+  const rawSummary = shape.documents > 0 ? getRegisterSummary(projectId, 'edl', week) : null;
 
-  if (!summary) {
+  if (!rawSummary) {
     const parties = getRegisterParties(projectId);
     const links = getActivityLinks(projectId);
     const changes = planChangesOf(projectId);
@@ -76,7 +77,7 @@ async function EdlSummaryPageBody({ params }: { params: Promise<{ week: string }
     );
   }
 
-  const tree = getRegisterTree(projectId, 'edl', week);
+  const { summary, tree } = withPlanFromProjects(projectId, rawSummary, getRegisterTree(projectId, 'edl', week));
   // A card per HEADING, the level people choose in the builder (GENERAL,
   // INSTRUMENT), with its sub-headings inside it. Only a band whose every part
   // is itself split (an imported DETAIL ENGINEERING holding PROCESS, CIVIL...)
