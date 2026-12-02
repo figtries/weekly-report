@@ -110,6 +110,11 @@ export function SummaryScreen({
           {stale && (
             <span className="text-xs font-medium text-warn">● Nothing recorded since week {summary.evidenceWeek}</span>
           )}
+          {summary.planGaps > 0 && (
+            <Link href={`${dataHref}?filter=plan`} className="inline-flex min-h-11 items-center text-[13px] font-semibold text-bad underline-offset-2 hover:underline">
+              {summary.planGaps} {summary.planGaps === 1 ? 'document has' : 'documents have'} a stage with no plan date, so the plan cannot reach 100%. Add them
+            </Link>
+          )}
         </div>
         {/* Each stage is a subgrid over three shared rows (name, figure, foot):
             a name that wraps moves all three figures together, never just its own. */}

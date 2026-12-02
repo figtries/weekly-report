@@ -350,7 +350,9 @@ export function DocumentSheet({
                     const inReview = doc.out?.stage === st && !r?.returnedAt;
                     const fill = !isReached ? 0 : inReview ? Math.min(1, Math.max(0.1, (days ?? 0) / REPLY_DAYS)) : 1;
                     const plan = r?.planSubmitDate ?? '';
-                    const needsPlan = !done && !isReached && !plan;
+                    // A weighted stage with no plan date holds the register's plan
+                    // below 100% for good, sent or not (2 Dec 2026).
+                    const needsPlan = !plan && s.weight > 0;
                     const head = (
                       <>
                         <div className="h-1.5 overflow-hidden rounded-full bg-border/70">
@@ -364,14 +366,8 @@ export function DocumentSheet({
                         </div>
                       </>
                     );
-                    if (isReached) {
-                      return (
-                        <div key={st}>
-                          {head}
-                          <div className="text-[11.5px] leading-4 text-muted-foreground">{r?.returnedAt ? `Back ${fmt(r.returnedAt)}` : `Sent ${fmt(r?.submittedAt ?? null)}`}</div>
-                        </div>
-                      );
-                    }
+                    // Every stage IS its plan date, a sent one too: once sent, the
+                    // date could no longer be typed anywhere and the plan stayed short.
                     return (
                       <DateField
                         key={st}
@@ -381,6 +377,9 @@ export function DocumentSheet({
                         className="block min-h-11 w-full cursor-pointer text-left"
                       >
                         {head}
+                        {isReached && (
+                          <div className="text-[11.5px] leading-4 text-muted-foreground">{r?.returnedAt ? `Back ${fmt(r.returnedAt)}` : `Sent ${fmt(r?.submittedAt ?? null)}`}</div>
+                        )}
                         <div className={cn('text-[11.5px] leading-4', needsPlan ? 'font-semibold text-bad' : 'text-muted-foreground')}>{plan ? `Plan ${fmt(plan)}` : 'Plan needed'}</div>
                       </DateField>
                     );

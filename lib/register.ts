@@ -210,6 +210,16 @@ function percentOf(docs: DocumentRow[], loaded: Loaded, upToWeek = loaded.asOfWe
   return total;
 }
 
+/**
+ * How many of a document's weighted stages carry no plan date. Each one holds
+ * the register's plan below 100% for good (`planPercentOf` counts it as never
+ * planned), so the Summary names them and Data filters them (2 Dec 2026).
+ */
+function planGapsOf(docId: string, loaded: Loaded): number {
+  const rows = loaded.byDoc.get(docId) ?? [];
+  return loaded.weights.filter((w) => !rows.find((s) => s.stage === w.stage)?.planSubmitDate).length;
+}
+
 function planPercentOf(docs: DocumentRow[], loaded: Loaded, upToWeek: number): number | null {
   if (docs.length === 0) return null;
   let anyPlan = false;
@@ -730,6 +740,7 @@ export function getRegisterSummary(
     evidenceWeek: loaded.evidenceWeek,
     evidenceDate: loaded.evidenceDate,
     undated: loaded.stages.filter((s) => s.submitted && !s.submittedAt).length,
+    planGaps: documents.filter((d) => planGapsOf(d.id, loaded) > 0).length,
     ...counts,
   };
 }
@@ -935,6 +946,7 @@ export function getRegisterCards(
           nextStage: next?.stage ?? null,
           plannedAt: next?.planSubmitDate ?? null,
           action: actionOf(d, rows, loaded),
+          planGaps: planGapsOf(d.id, loaded),
           laps: rows.filter((s) => s.stage.startsWith('RE_') && reachedBy(s, loaded)).length,
           sendNext: sendNextOf(rows, loaded),
           out: (() => {

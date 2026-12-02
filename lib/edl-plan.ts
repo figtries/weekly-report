@@ -73,6 +73,8 @@ export function withPlanFromProjects(
       plan: now.plan,
       deviation: now.actual - now.plan,
       thisWeek: now.actual - previous,
+      // The plan is the Projects dates now; document plan dates no longer count.
+      planGaps: 0,
     },
     tree: tree.map((n) => {
       const plan = planOf.get(n.id);

@@ -112,6 +112,8 @@ export interface RegisterSummary {
   longestWait: number | null;
   /** Submissions the register marks without a date — placed on the curve by estimate. */
   undated: number;
+  /** Documents with a weighted stage that has no plan date: the plan cannot reach 100% while any is left. */
+  planGaps: number;
 }
 
 /**
@@ -324,6 +326,8 @@ export interface DocumentCard {
   plannedAt: string | null;
   /** Why it needs action, exactly as the Summary lists it; null when it needs none. */
   action: DocAction | null;
+  /** Its weighted stages with no plan date. */
+  planGaps: number;
   laps: number;
   /**
    * The stage this document goes out at next while the ball is on our side;

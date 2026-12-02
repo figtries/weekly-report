@@ -52,7 +52,7 @@ const DocumentSheet = dynamic(() => import('./DocumentSheet').then((x) => x.Docu
  */
 
 type NumberingProps = { rule: NumberingRule | null; taken: string[]; suggestedPrefix: string };
-type Filter = 'all' | 'action' | 'us' | 'them' | 'done';
+type Filter = 'all' | 'action' | 'us' | 'them' | 'done' | 'plan';
 
 type Group = DataGroup;
 
@@ -126,6 +126,7 @@ export function RegisterWorkbench({
     us: all.filter(withUs).length,
     them: all.filter((c) => c.out !== null).length,
     done: doneIds.size,
+    plan: all.filter((c) => c.planGaps > 0).length,
   }), [all, doneIds]);
   const emptyGroups = groups.filter((g) => (cards[g.id] ?? []).length === 0).length;
 
@@ -147,14 +148,19 @@ export function RegisterWorkbench({
     return () => window.removeEventListener(OPEN_SETUP, open);
   }, []);
 
-  // `?doc=<id>` (a row on the Summary's Needs action) opens that document.
+  // `?doc=<id>` (a row on the Summary's Needs action) opens that document;
+  // `?filter=plan` (the Summary's missing plan dates) picks that filter.
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('doc');
-    if (!id) return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('doc');
+    const pick = params.get('filter') === 'plan';
+    if (!id && !pick) return;
     const frame = requestAnimationFrame(() => {
-      setOpenId(id);
+      if (id) setOpenId(id);
+      if (pick) setFilter('plan');
       const url = new URL(window.location.href);
       url.searchParams.delete('doc');
+      url.searchParams.delete('filter');
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     });
     return () => cancelAnimationFrame(frame);
@@ -179,6 +185,7 @@ export function RegisterWorkbench({
       case 'us': return withUs(c);
       case 'them': return c.out !== null;
       case 'done': return doneIds.has(c.id);
+      case 'plan': return c.planGaps > 0;
       default: return true;
     }
   };
@@ -222,6 +229,8 @@ export function RegisterWorkbench({
     { key: 'us', label: 'With us', short: 'Us', n: counts.us },
     { key: 'them', label: edl ? 'With client' : 'With vendor', short: edl ? 'Client' : 'Vendor', n: counts.them },
     { key: 'done', label: 'Done', short: 'Done', n: counts.done },
+    // Only while a plan date is missing: the Summary's red line opens on it.
+    ...(counts.plan > 0 ? [{ key: 'plan' as const, label: 'Plan needed', short: 'Plan', n: counts.plan, tone: 'bad' as const }] : []),
   ];
 
   return (
@@ -283,7 +292,7 @@ export function RegisterWorkbench({
             filter in view and the bar sharing the cards' edges: as a scrolling
             row of chips the last one ran off the screen (9 Oct 2026). */}
         <div className="flex items-stretch gap-2">
-          <div className="grid min-w-0 flex-1 grid-cols-5 gap-0.5 rounded-2xl bg-card p-1 shadow-sm ring-1 ring-foreground/5">
+          <div style={{ gridTemplateColumns: `repeat(${chips.length}, minmax(0, 1fr))` }} className="grid min-w-0 flex-1 gap-0.5 rounded-2xl bg-card p-1 shadow-sm ring-1 ring-foreground/5">
             {chips.map((c) => {
               const on = filter === c.key;
               return (
