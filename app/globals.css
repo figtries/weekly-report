@@ -2063,6 +2063,11 @@ a:active {
 html[data-bare] [data-app-chrome] {
   display: none;
 }
+/* <main> keeps a stable scrollbar gutter for the app; on a bare screen it left
+   an empty strip down the right edge, cutting the login's gradient off. */
+html[data-bare] main {
+  scrollbar-gutter: auto;
+}
 
 /* Payment's stepper band: the login's three brand colours, washed almost to
    white so the form below stays the cleanest thing on the page. */
