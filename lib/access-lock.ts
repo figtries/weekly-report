@@ -8,6 +8,7 @@ export function areaOf(pathname: string): AreaKey | null {
   if (pathname.startsWith('/weekly')) return 'weekly';
   if (pathname.startsWith('/daily')) return 'daily';
   if (pathname.startsWith('/dokumen')) return 'dokumen';
+  if (pathname.startsWith('/billing')) return 'billing';
   if (pathname.startsWith('/projects') || pathname.startsWith('/portfolio')) return 'projects';
   if (pathname.startsWith('/roles') || pathname.startsWith('/settings')) return 'roles';
   return null;

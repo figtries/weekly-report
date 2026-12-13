@@ -74,6 +74,8 @@ export const projects = sqliteTable('projects', {
   barPreset: text('bar_preset').$type<BarPreset>(),
   /** The Bars panel's choices as JSON, read by lib/bar-view.ts. Null = defaults. */
   barView: text('bar_view'),
+  /** The project's billing termins as JSON, read and written by lib/termins.ts. Null = none set up. */
+  termins: text('termins'),
   /** The project's field (lib/fields.ts). Null reads as EPC, the only one today. */
   field: text('field'),
   startDate: text('start_date'),

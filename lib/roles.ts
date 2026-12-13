@@ -17,7 +17,7 @@ export const ACCESS_LEVELS: { key: Access; label: string }[] = [
   { key: 'edit', label: 'Edit' },
 ];
 
-export type AreaKey = 'dashboard' | 'overall' | 'weekly' | 'daily' | 'dokumen' | 'projects' | 'roles';
+export type AreaKey = 'dashboard' | 'overall' | 'weekly' | 'daily' | 'dokumen' | 'billing' | 'projects' | 'roles';
 
 /** The app's own destinations, in the sidebar's order, with what Edit lets a person do there. */
 export const AREAS: { key: AreaKey; label: string; edit: string }[] = [
@@ -26,6 +26,7 @@ export const AREAS: { key: AreaKey; label: string; edit: string }[] = [
   { key: 'weekly', label: 'Weekly Reports', edit: 'Approve and export the week' },
   { key: 'daily', label: 'Daily Reports', edit: 'Write the daily report' },
   { key: 'dokumen', label: 'Document Control', edit: 'Update the document register' },
+  { key: 'billing', label: 'Billing', edit: 'Set up termins and record payments' },
   { key: 'projects', label: 'Projects', edit: 'Create projects and plan them' },
   { key: 'roles', label: 'Roles', edit: 'Give people their access' },
 ];

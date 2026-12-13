@@ -30,7 +30,18 @@ export async function readAuth(): Promise<AuthDoc> {
   let raw: string | null = null;
   if (redisConfigured) raw = await redisGet(KEY);
   else raw = await fs.readFile(FILE, 'utf-8').catch(() => null);
-  return raw ? { ...EMPTY, ...(JSON.parse(raw) as AuthDoc) } : structuredClone(EMPTY);
+  if (!raw) return structuredClone(EMPTY);
+  const doc = { ...EMPTY, ...(JSON.parse(raw) as AuthDoc) };
+  // An area added later (Billing, 13 Dec 2026) is missing from accounts saved before it
+  // existed. `canOpen` reads missing as open, so fill it in here: Master keeps Edit,
+  // everyone else starts at No access until the Master says otherwise.
+  doc.accounts = doc.accounts.map((a) => ({
+    ...a,
+    access: Object.fromEntries(
+      AREAS.map((x) => [x.key, a.access?.[x.key] ?? (a.master ? 'edit' : 'none')])
+    ) as Account['access'],
+  }));
+  return doc;
 }
 
 // ponytail: one document, one writer at a time per instance; two lambdas writing

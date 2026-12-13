@@ -17,7 +17,7 @@ import { m } from 'framer-motion';
 
 import { PressLink, pressMotion } from '@/components/motion/Press';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import { ChevronDown, LogOut, Menu, PanelLeft } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, PanelLeft, Wallet } from 'lucide-react';
 import { setFit } from '@/lib/fit-screen';
 import { toast } from 'sonner';
 import type { AreaKey } from '@/lib/roles';
@@ -125,6 +125,14 @@ const DESTINATIONS: Entry[] = [
     href: (w) => (w ? `/dokumen/${w}/summary` : '/dokumen'),
     area: 'dokumen',
     match: (p) => p.startsWith('/dokumen'),
+  },
+  {
+    // Termins the project sets up for itself, and what is billable, billed and paid.
+    label: 'Billing',
+    icon: Wallet,
+    href: () => '/billing',
+    area: 'billing',
+    match: (p) => p.startsWith('/billing'),
   },
   {
     // Where a project is kept, created and planned. It is the app's first

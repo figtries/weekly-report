@@ -232,6 +232,7 @@ const EXPECTED_COLUMNS: Array<{ table: string; column: string; decl: string }> =
   { table: 'projects', column: 'alias', decl: 'text' },
   { table: 'projects', column: 'current_week', decl: 'integer' },
   { table: 'projects', column: 'bar_view', decl: 'text' },
+  { table: 'projects', column: 'termins', decl: 'text' },
   { table: 'projects', column: 'field', decl: 'text' },
   { table: 'wbs_nodes', column: 'bar_label', decl: 'text' },
   { table: 'wbs_nodes', column: 'work_kind', decl: 'text' },
