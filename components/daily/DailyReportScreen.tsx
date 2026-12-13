@@ -1,11 +1,12 @@
 'use client';
 
-import { ArrowLeft } from 'lucide-react';
+import { m } from 'framer-motion';
+import { ArrowLeft, Copy, Share2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { PressLink, pressMotion } from '@/components/motion/Press';
 import SavePdfButton from '@/components/print/SavePdfButton';
-import { Button } from '@/components/ui/button';
+import SoftSheet from '@/components/ui/SoftSheet';
 import { whenPhotosSaved } from '@/components/weekly/PhotoUploadGrid';
 import { buildDailyShare } from '@/lib/daily-share';
 import { readyCount, sectionStates } from '@/lib/daily-status';
@@ -42,29 +43,38 @@ export default function DailyReportScreen(props: DailyScreenProps) {
   const { report, commit, retry, failed, pending, setPhotos, flush } = useDailyReport(initial);
   const [open, setOpen] = useState<DailySectionKey | null>(null);
   const [times, setTimes] = useState(props.photoTimes);
+  // Share opens the message in our own sheet first, the way the planner asks before
+  // it acts: read it, fix a word if needed, then send it anywhere. Edits there change
+  // only the message, never the report. The text is what is on screen right now, so
+  // it needs no wait for the save queue.
+  const [shareText, setShareText] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
-
-  // The text is what is on screen right now, so it needs no wait for the save queue.
-  async function shareReport() {
-    const text = buildDailyShare(report, {
-      projectName: project.name,
-      location: project.location,
-      day: weekDay?.day ?? null,
-      overall: props.share,
-    });
+  const openShare = () => {
+    setShareNote(null);
+    setShareText(
+      buildDailyShare(report, {
+        projectName: project.name,
+        location: project.location,
+        day: weekDay?.day ?? null,
+        overall: props.share,
+      })
+    );
+  };
+  async function sendShare(how: 'share' | 'copy') {
+    if (!shareText) return;
     try {
-      if (typeof navigator.share === 'function') {
-        await navigator.share({ text });
+      if (how === 'share' && typeof navigator.share === 'function') {
+        await navigator.share({ text: shareText });
+        setShareText(null);
         return;
       }
-      await navigator.clipboard.writeText(text);
-      setShareNote('Copied');
+      await navigator.clipboard.writeText(shareText);
+      setShareNote('Copied. Paste it wherever it goes.');
     } catch (e) {
-      // Cancelling the share sheet is not a failure.
+      // Closing the phone's share sheet is not a failure.
       if (e instanceof DOMException && e.name === 'AbortError') return;
-      setShareNote("Couldn't share");
+      setShareNote("Couldn't share. Try Copy.");
     }
-    setTimeout(() => setShareNote(null), 2000);
   }
 
   const states = useMemo(() => sectionStates(report), [report]);
@@ -166,7 +176,8 @@ export default function DailyReportScreen(props: DailyScreenProps) {
       </PressLink>
       {/* The daily report leaves as the client's own Excel workbook, not as a PDF. The
           same button walk (prepare, count, save) serves it; it waits for autosave first. */}
-      <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto">
+      {/* Phone: the two outline doors side by side, Save changes full width under them. */}
+      <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
       <SavePdfButton
         variant="outline"
         labelAlways
@@ -184,12 +195,52 @@ export default function DailyReportScreen(props: DailyScreenProps) {
           return flush();
         }}
       />
-      <Button variant="outline" className="sm:w-44" onClick={shareReport}>
-        {shareNote ?? 'Share'}
-      </Button>
-      <SaveChangesButton flush={flush} retry={retry} href="/daily" className="sm:w-44" />
+      {/* Export Excel's own face: outline blue, icon, same height. */}
+      <m.button
+        type="button"
+        {...pressMotion}
+        onClick={openShare}
+        className="inline-flex h-11 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-chart-1/40 bg-card px-3 text-sm font-semibold text-chart-1 shadow-sm transition-colors duration-300 ease-ios hover:bg-chart-1/10 sm:w-36 sm:px-4"
+      >
+        <Share2 className="size-4 shrink-0" aria-hidden />
+        Share
+      </m.button>
+      <SaveChangesButton flush={flush} retry={retry} href="/daily" className="col-span-2 sm:w-44" />
       </div>
       </div>
+
+      <SoftSheet open={shareText !== null} onClose={() => setShareText(null)} label="Share daily report" size="lg">
+        <h2 className="text-sm font-semibold">Share daily report</h2>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+          Read it through and fix anything before it goes. Changes here only change this message, not the report.
+        </p>
+        <textarea
+          value={shareText ?? ''}
+          onChange={(e) => setShareText(e.target.value)}
+          rows={14}
+          aria-label="Message to share"
+          className="mt-3 max-h-[50dvh] w-full resize-y rounded-lg border border-input bg-transparent p-3 text-base leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm"
+        />
+        {shareNote && <p className="mt-2 text-xs text-muted-foreground" aria-live="polite">{shareNote}</p>}
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={() => sendShare('share')}
+            className="btn-primary flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg text-sm font-medium"
+          >
+            <Share2 className="size-4" aria-hidden />
+            Share
+          </button>
+          <button
+            type="button"
+            onClick={() => sendShare('copy')}
+            className="btn-cancel flex h-11 items-center gap-1.5 rounded-lg px-4 text-sm"
+          >
+            <Copy className="size-4" aria-hidden />
+            Copy
+          </button>
+        </div>
+      </SoftSheet>
 
       <DailyHeader
         title={weekday}
