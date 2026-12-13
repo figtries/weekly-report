@@ -1,7 +1,7 @@
 'use client';
 
 import { m } from 'framer-motion';
-import { ArrowLeft, Copy, Share2 } from 'lucide-react';
+import { ArrowLeft, Copy, Share2, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { PressLink, pressMotion } from '@/components/motion/Press';
@@ -210,10 +210,17 @@ export default function DailyReportScreen(props: DailyScreenProps) {
       </div>
 
       <SoftSheet open={shareText !== null} onClose={() => setShareText(null)} label="Share daily report" size="lg">
-        <h2 className="text-sm font-semibold">Share daily report</h2>
-        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-          Read it through and fix anything before it goes. Changes here only change this message, not the report.
-        </p>
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="pt-2.5 text-sm font-semibold">Share daily report</h2>
+          <button
+            type="button"
+            onClick={() => setShareText(null)}
+            aria-label="Close"
+            className="-mr-2 -mt-1 grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-5" aria-hidden />
+          </button>
+        </div>
         <textarea
           value={shareText ?? ''}
           onChange={(e) => setShareText(e.target.value)}
