@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { PressLink, pressMotion } from '@/components/motion/Press';
 import SavePdfButton from '@/components/print/SavePdfButton';
+import { Button } from '@/components/ui/button';
 import { whenPhotosSaved } from '@/components/weekly/PhotoUploadGrid';
+import { buildDailyShare } from '@/lib/daily-share';
 import { readyCount, sectionStates } from '@/lib/daily-status';
 import type { DailyReport, DailySectionKey } from '@/lib/types';
 import DailyHeader from './DailyHeader';
@@ -30,6 +32,8 @@ export interface DailyScreenProps {
   photoTimes: Record<string, string>;
   /** Week and day of the project for this date, computed from the plan; null with none. */
   weekDay: { week: number; day: number } | null;
+  /** The report's week Plan / Actual from the weekly rollup; null while the weights do not close. */
+  share: { week: number; range: string; planPct: number; actualPct: number } | null;
 }
 
 export default function DailyReportScreen(props: DailyScreenProps) {
@@ -38,6 +42,30 @@ export default function DailyReportScreen(props: DailyScreenProps) {
   const { report, commit, retry, failed, pending, setPhotos, flush } = useDailyReport(initial);
   const [open, setOpen] = useState<DailySectionKey | null>(null);
   const [times, setTimes] = useState(props.photoTimes);
+  const [shareNote, setShareNote] = useState<string | null>(null);
+
+  // The text is what is on screen right now, so it needs no wait for the save queue.
+  async function shareReport() {
+    const text = buildDailyShare(report, {
+      projectName: project.name,
+      location: project.location,
+      day: weekDay?.day ?? null,
+      overall: props.share,
+    });
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ text });
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      setShareNote('Copied');
+    } catch (e) {
+      // Cancelling the share sheet is not a failure.
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      setShareNote("Couldn't share");
+    }
+    setTimeout(() => setShareNote(null), 2000);
+  }
 
   const states = useMemo(() => sectionStates(report), [report]);
   const ready = readyCount(states);
@@ -138,7 +166,7 @@ export default function DailyReportScreen(props: DailyScreenProps) {
       </PressLink>
       {/* The daily report leaves as the client's own Excel workbook, not as a PDF. The
           same button walk (prepare, count, save) serves it; it waits for autosave first. */}
-      <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+      <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto">
       <SavePdfButton
         variant="outline"
         labelAlways
@@ -156,6 +184,9 @@ export default function DailyReportScreen(props: DailyScreenProps) {
           return flush();
         }}
       />
+      <Button variant="outline" className="sm:w-44" onClick={shareReport}>
+        {shareNote ?? 'Share'}
+      </Button>
       <SaveChangesButton flush={flush} retry={retry} href="/daily" className="sm:w-44" />
       </div>
       </div>

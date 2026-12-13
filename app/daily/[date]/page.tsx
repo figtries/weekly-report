@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { connection } from 'next/server';
 import { weatherLabels } from '@/lib/catalogs';
 import { withPlan } from '@/lib/daily-items';
-import { weekAndDay } from '@/lib/daily-week';
-import { getOpenJsonDb, getOpenWeekGrid, getWorkspace } from '@/lib/data';
+import { weekAndDay, weekRangeLabel } from '@/lib/daily-week';
+import { getOpenJsonDb, getOpenProjectStatus, getOpenWeekGrid, getWorkspace } from '@/lib/data';
 import { readOpenDb } from '@/lib/db';
 import type { DailyReport, Database } from '@/lib/types';
 import CreateReportHere from '@/components/daily/CreateReportHere';
@@ -98,6 +98,20 @@ async function DailyDetail({ date }: { date: string }) {
   // The plan's dates alone, so a project whose weights do not close yet still gets
   // its "Week N · Day N".
   const grid = await getOpenWeekGrid();
+  const weekDay = grid ? weekAndDay(grid.anchorEnd, date) : null;
+  // The report's week, read from the same figures the sidebar card reads. Held (null)
+  // while the weights do not close, like every other figure.
+  const status = grid ? await getOpenProjectStatus() : null;
+  const weekFigures = weekDay && status?.ready ? status.byWeek[weekDay.week] : undefined;
+  const share =
+    grid && weekDay && weekFigures
+      ? {
+          week: weekDay.week,
+          range: weekRangeLabel(grid.anchorEnd, weekDay.week),
+          planPct: weekFigures.plan,
+          actualPct: weekFigures.actual,
+        }
+      : null;
   return (
     <div className="p-4 sm:p-6 lg:p-8">
       <DailyReportScreen
@@ -108,7 +122,8 @@ async function DailyDetail({ date }: { date: string }) {
         weatherLabels={labels}
         hasPredecessor={db.daily.some((d) => d.date < date)}
         photoTimes={photoTimesOf(db, report)}
-        weekDay={grid ? weekAndDay(grid.anchorEnd, date) : null}
+        weekDay={weekDay}
+        share={share}
       />
     </div>
   );
