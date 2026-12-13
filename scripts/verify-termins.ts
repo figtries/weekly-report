@@ -4,24 +4,27 @@
  * Run: node --import ./scripts/ts-resolve.mjs scripts/verify-termins.ts
  */
 import assert from 'node:assert/strict';
-import { gapMessageOf, parseTermins, readTermins, shapeProblemOf, type Termin } from '../lib/termins.ts';
+import { gapMessageOf, overlapsOf, parseTermins, readTermins, shapeProblemOf, topOf, type Termin } from '../lib/termins.ts';
 
 const CONTRACT = 1_000_000_000;
+const noBudget = () => 0;
 const base = (over: Partial<Termin>): Termin => ({
   id: 'x',
   name: 'T',
   valueKind: 'percent',
   value: 0,
+  scope: [],
   condition: { kind: 'manual' },
   ticked: null,
   billed: null,
   paid: null,
+  issue: null,
   ...over,
 });
 
 // Project progress by week: 20, 35, 58, 62. Any node stays at 10.
-const figure = (week: number, c: { kind: string }) => {
-  if (c.kind === 'project') return [20, 35, 58, 62][week - 1] ?? null;
+const figure = (week: number, t: Termin) => {
+  if (t.condition.kind === 'project') return [20, 35, 58, 62][week - 1] ?? null;
   return 10;
 };
 
@@ -35,11 +38,11 @@ const terms: Termin[] = [
     billed: { amount: 200_000_000, date: '2026-03-01' },
   }),
   base({ id: 'c', name: 'Progress 60%', value: 20, condition: { kind: 'project', threshold: 60 } }),
-  base({ id: 'd', name: 'Pile 90%', value: 50, condition: { kind: 'node', nodeId: 'pile', threshold: 90 } }),
+  base({ id: 'd', name: 'Pile 90%', value: 50, scope: ['pile'], condition: { kind: 'scope', threshold: 90 } }),
 ];
 
 // The current week is 3: week 4 (62%) is beyond it and must not count.
-const { terms: read, totals } = readTermins(terms, CONTRACT, [1, 2, 3, 4], 3, figure);
+const { terms: read, totals } = readTermins(terms, CONTRACT, [1, 2, 3, 4], 3, figure, noBudget);
 
 assert.equal(read[0].reached, true); // manual, ticked
 assert.equal(read[1].reachedWeek, 2); // 35 >= 30 first at week 2
@@ -59,7 +62,8 @@ const dipped = readTermins(
   CONTRACT,
   [1, 2, 3],
   3,
-  (w) => [40, 20, 10][w - 1]
+  (w) => [40, 20, 10][w - 1],
+  noBudget
 ).terms[0];
 assert.equal(dipped.reached, true);
 assert.equal(dipped.reachedWeek, 1);
@@ -71,18 +75,19 @@ const held = readTermins(
   CONTRACT,
   [1, 2],
   2,
-  () => null
+  () => null,
+  noBudget
 ).terms[0];
 assert.equal(held.reached, false);
 assert.equal(held.held, true);
 
 // The gap is a reminder line, never a refusal.
-assert.equal(gapMessageOf(terms, CONTRACT), null); // 10 + 20 + 20 + 50 = 100
-assert.equal(gapMessageOf([base({ value: 70 })], CONTRACT), 'Short by 30% of the contract');
-assert.equal(gapMessageOf([base({ value: 120 })], CONTRACT), 'Over by 20% of the contract');
+assert.equal(gapMessageOf(terms, CONTRACT, noBudget), null); // 10 + 20 + 20 + 50 = 100
+assert.equal(gapMessageOf([base({ value: 70 })], CONTRACT, noBudget), 'Short by 30% of the contract');
+assert.equal(gapMessageOf([base({ value: 120 })], CONTRACT, noBudget), 'Over by 20% of the contract');
 
 // Shape: names and percentages are checked before anything is stored.
-assert.equal(shapeProblemOf([base({ name: '  ' })]), 'Every termin needs a name');
+assert.equal(shapeProblemOf([base({ name: '  ' })]), 'Every payment milestone needs a name');
 assert.equal(shapeProblemOf([base({ valueKind: 'percent', value: 150 })]), 'T: a percent cannot pass 100');
 assert.equal(shapeProblemOf([base({ value: 70 })]), null); // short of 100 is still storable
 
@@ -90,4 +95,41 @@ assert.equal(shapeProblemOf([base({ value: 70 })]), null); // short of 100 is st
 assert.deepEqual(parseTermins('{not json'), []);
 assert.deepEqual(parseTermins(null), []);
 
+// A termin is a part of the plan: its money is its rows' budgets, a row under a
+// ticked heading counted once.
+const parent: Record<string, string | null> = { eng: null, 'eng.1': 'eng', 'eng.2': 'eng', proc: null };
+const parentOf = (id: string) => parent[id];
+const value: Record<string, number> = { eng: 300, 'eng.1': 100, 'eng.2': 200, proc: 700 };
+const budget = (scope: string[]) => topOf(scope, parentOf).reduce((s, id) => s + (value[id] ?? 0), 0);
+assert.deepEqual(topOf(['eng', 'eng.1', 'proc'], parentOf), ['eng', 'proc']);
+const byBudget = readTermins(
+  [base({ id: 'g', valueKind: 'budget', scope: ['eng', 'eng.2'], condition: { kind: 'scopeDone' } })],
+  1000,
+  [1, 2],
+  2,
+  (w) => [60, 100][w - 1],
+  budget
+).terms[0];
+assert.equal(byBudget.amount, 300); // eng.2 sits under eng: not counted twice
+assert.equal(byBudget.reachedWeek, 2); // finished = 100
+assert.equal(gapMessageOf([base({ valueKind: 'budget', scope: ['eng'] })], 1000, budget), 'Short by 70% of the contract');
+
+// Two termins sharing a row are named to each other.
+const ov = overlapsOf([base({ scope: ['eng'] }), base({ scope: ['eng.1'] }), base({ scope: ['proc'] })], parentOf);
+assert.deepEqual(ov.get(0), [1]);
+assert.equal(ov.has(2), false);
+
+// The first cut's single-row condition reads as a scope of that row.
+const old = parseTermins(
+  JSON.stringify([{ ...base({}), scope: undefined, condition: { kind: 'node', nodeId: 'eng', threshold: 40 } }])
+)[0];
+assert.deepEqual(old.scope, ['eng']);
+assert.deepEqual(old.condition, { kind: 'scope', threshold: 40 });
+assert.equal(old.issue, null);
+
+// Scope conditions need a scope; an issue needs a note.
+assert.equal(shapeProblemOf([base({ valueKind: 'budget' })]), 'T: choose the work it covers');
+assert.equal(shapeProblemOf([base({ issue: { note: ' ', date: '2026-12-13' } })]), 'T: say what the issue is');
+
 console.log('verify-termins: OK');
+

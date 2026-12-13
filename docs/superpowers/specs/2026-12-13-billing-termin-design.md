@@ -86,6 +86,63 @@ T4  ...                                 [Activity: PHO] reaches 100 %
 - Termins can be added, removed and reordered after setup. Removing one that
   is Billed or Paid asks first.
 
+### Revision, 13 Dec 2026 (same day): a termin is a PART OF THE PLAN
+
+The first cut let a condition point at ONE row from a dropdown of every WBS row,
+and the value box was a raw number field (could not be emptied, no thousands
+separator, no figure beside it). Rejected: "dikit bgt pilihan", and the termin
+did not read as linked to Data Overall. Approaches weighed:
+
+- A (picked): a termin IS a set of plan rows. Its value defaults to their
+  budgets; its condition reads their combined progress.
+- B: keep a typed % of contract, let the condition point at several rows.
+  Simpler, but the value stays a typed figure unrelated to the budgets.
+- C: periodic progress claims (budget x progress since the last claim). Common
+  in EPC, heaviest; can sit on top of A later.
+
+So, per termin:
+
+```
+Termin 1  [Engineering + long lead items]
+  Part of the plan   [Pick from the plan]  1.1 Engineering, 1.2.3 Long lead
+  Value              IDR 4,870,000,000 from the budgets · 10.00% of contract  [Change]
+  Billable when      [This part together reaches] [50] %
+                     / Every row in it is finished / Project progress reaches X%
+                     / I tick it by hand
+```
+
+- `scope: string[]` of WBS ids, picked in a tree that drills one level at a
+  time like Data Overall (native checkboxes, no Radix per row). A ticked
+  heading covers everything under it; a row under a ticked heading is not
+  stored twice. A row in two termins is a red reminder, never a refusal.
+- Value: `valueKind` gains `'budget'` (the default once a scope is picked) =
+  sum of `WeightResult.valueOf` over the scope, deduplicated. `percent` and
+  `amount` still override it. The amount box is `MoneyInput`; the percent box
+  may be empty while typing; the other figure is always shown beside it; a
+  "Rest X%" press fills the gap to 100%.
+- Conditions: `scope` (combined progress >= X%, weighted by the rollup's own
+  weights so it equals what Data Overall would show for those rows together),
+  `scopeDone` (every leaf in scope at 100%), `project`, `manual`. The old
+  `node` kind reads as `scope` with that one row.
+
+### Billing status
+
+One status press per row opens the list (one shared menu, not one per row):
+
+| Status | Set by | Carries |
+|---|---|---|
+| Not billable yet | the app | where the figure stands |
+| Billable | the app | the week it was reached |
+| Billing | a person | amount (defaults to value), date |
+| Has an issue | a person | a note (required) and its date |
+| Paid | a person | amount (defaults to billed), date |
+
+- "Has an issue" can be set at any stage; "Resolved" clears the note and the
+  row shows what it was before. One active note, no history (add when asked).
+- Billing before the condition is met is allowed, with one line saying the
+  condition is not met yet.
+- Totals unchanged: an issue does not move money between the buckets.
+
 ## Watching
 
 ```
@@ -149,3 +206,22 @@ T5 PHO 100%          3.10 bn  Not yet · now 0%
 - Two looks for the screen, built in the real app, for him to pick
   (setup as a sheet over the list vs. its own step).
 - Copy of every label, in the app's English, no all-caps, no em dash.
+
+### Wording and layout, 13 Dec 2026 (same day)
+
+"Termin" is Indonesian; the screen says PAYMENT MILESTONE (sidebar, page title,
+Access management). The code keeps `Termin` / `lib/termins.ts`. Statuses read
+Not ready / Ready to invoice / Invoiced / Paid, plus "Has an issue". The list
+is the screen; setup opens behind "Edit milestones" as three questions per
+milestone (Which work does it cover? How much is it worth? When can it be
+invoiced?) with Cancel / Save, and the sentence under the last question says
+the rule back in words ("Ready when SPK-001 reaches 100%."). Quick-pick
+percent chips were built and removed the same day: one box.
+
+Later the same day the wording went to the standard billing terms, short:
+Not due yet / Due / Invoiced / Paid, and an issue is "On hold" with its reason
+(Put on hold / Release hold). The rule reads "Due when ..."; the setup asks
+Name, Covers, Value, Due when (Work reaches % / Work complete / Project
+reaches % / Set manually). The hero keeps its approved layout; only the
+figures take their state's colour (Paid emerald, Invoiced blue, Due amber,
+Not due grey). A tinted-tile redesign was built and rejected the same day.

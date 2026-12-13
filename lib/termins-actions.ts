@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { billingAccessFor } from './termins-access';
 import { nodeIdsOf } from './termins-read';
 import { beforeWrite, db, schema } from './sqlite';
-import { shapeProblemOf, type Condition, type Payment, type Termin } from './termins';
+import { shapeProblemOf, type Condition, type Issue, type Payment, type Termin } from './termins';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -19,26 +19,34 @@ function payment(p: unknown): Payment | null {
   return { amount, date };
 }
 
+function issue(p: unknown): Issue | null {
+  if (!p || typeof p !== 'object') return null;
+  const { note, date } = p as Issue;
+  if (typeof date !== 'string' || !DATE.test(date)) throw new Error('An issue needs a date');
+  return { note: String(note ?? '').trim(), date };
+}
+
 /** Keeps only the fields a termin has, with their types checked. */
 function cleanOf(t: Termin, nodes: Set<string>): Termin {
   const c = t.condition as Condition;
-  if (!['project', 'node', 'manual'].includes(c?.kind)) throw new Error('Unknown condition');
-  if (c.kind === 'node' && (!c.nodeId || !nodes.has(c.nodeId))) {
-    throw new Error('That work package or activity is not in this plan');
-  }
-  if (t.valueKind !== 'percent' && t.valueKind !== 'amount') throw new Error('Unknown value kind');
+  if (!['project', 'scope', 'scopeDone', 'manual'].includes(c?.kind)) throw new Error('Unknown condition');
+  const scope = (Array.isArray(t.scope) ? t.scope : []).map(String);
+  if (scope.some((id) => !nodes.has(id))) throw new Error('A row picked for this payment milestone is no longer in the plan');
+  if (!['budget', 'percent', 'amount'].includes(t.valueKind)) throw new Error('Unknown value kind');
   return {
     id: String(t.id),
     name: String(t.name ?? '').trim(),
+    scope: [...new Set(scope)],
     valueKind: t.valueKind,
-    value: Number(t.value),
+    value: t.valueKind === 'budget' ? 0 : Number(t.value),
     condition:
-      c.kind === 'manual'
-        ? { kind: 'manual' }
-        : { kind: c.kind, ...(c.kind === 'node' ? { nodeId: c.nodeId } : {}), threshold: Number(c.threshold) },
+      c.kind === 'manual' || c.kind === 'scopeDone'
+        ? { kind: c.kind }
+        : { kind: c.kind, threshold: Number(c.threshold) },
     ticked: t.ticked && DATE.test(t.ticked) ? t.ticked : null,
     billed: payment(t.billed),
     paid: payment(t.paid),
+    issue: issue(t.issue),
   };
 }
 

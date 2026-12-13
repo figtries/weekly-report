@@ -4,7 +4,9 @@ import { buildProjectDashboardData } from './dashboard-db';
 import { getWeekRollup, type WeekRollup } from './data';
 import { currentWeekOf } from './current-week';
 import { db, schema } from './sqlite';
-import { parseTermins, readTermins, type Condition, type Termin, type TerminRead, type TerminTotals } from './termins';
+import { parseTermins, readTermins, topOf, type Termin, type TerminRead, type TerminTotals } from './termins';
+import { deriveWeights } from './weights';
+import { loadWeightNodes } from './weights-read';
 import { weightGate } from './weight-gate';
 import type { RollupNode } from './rollup';
 
@@ -19,8 +21,18 @@ export interface BillingView {
   raw: Termin[];
   terms: TerminRead[];
   totals: TerminTotals;
-  /** Every WBS row, for the "Billable when" pickers. */
-  nodes: { id: string; label: string }[];
+  /** Every WBS row in plan order, with its budget, for the plan picker and the value. */
+  nodes: PlanNode[];
+}
+
+export interface PlanNode {
+  id: string;
+  parentId: string | null;
+  code: string;
+  name: string;
+  /** Money: the row's budget, or its rows added up (`WeightResult.valueOf`). */
+  value: number;
+  isLeaf: boolean;
 }
 
 function findNode(roots: RollupNode[], id: string): RollupNode | null {
@@ -32,10 +44,15 @@ function findNode(roots: RollupNode[], id: string): RollupNode | null {
   return null;
 }
 
+function leavesOf(n: RollupNode): RollupNode[] {
+  return n.children.length ? n.children.flatMap(leavesOf) : [n];
+}
+
 /**
  * Null when the project does not exist or has no weekly data yet. The percentages
- * are the rollup's own: `grandTotal.curProgressPct` for the project, a node's
- * `curProgressPct` for a work package or activity. Same figures as Data Overall.
+ * are the rollup's own: `grandTotal.curProgressPct` for the project, and for a
+ * part of the plan the rollup's formula over its top rows (weight points done over
+ * weight), so one row reads exactly its Data Overall figure.
  */
 export function billingViewOf(projectId: string): BillingView | null {
   const built = buildProjectDashboardData(projectId);
@@ -60,21 +77,37 @@ export function billingViewOf(projectId: string): BillingView | null {
     return rollups.get(w) ?? null;
   };
 
-  const valueAt = (week: number, c: Condition): number | null => {
+  const parent = new Map(pdb.wbsItems.map((i) => [i.id, i.parentId]));
+  const parentOf = (id: string) => parent.get(id);
+
+  const valueAt = (week: number, t: Termin): number | null => {
     if (!gate.ok) return null;
     const r = rollupAt(week);
     if (!r) return null;
-    if (c.kind === 'project') return r.grandTotal.curProgressPct;
-    if (c.kind === 'node' && c.nodeId) {
-      const n = findNode(r.roots, c.nodeId);
-      return n ? n.curProgressPct : null;
+    if (t.condition.kind === 'project') return r.grandTotal.curProgressPct;
+    const top = topOf(t.scope, parentOf)
+      .map((id) => findNode(r.roots, id))
+      .filter((n): n is RollupNode => !!n);
+    if (top.length === 0) return null;
+    if (t.condition.kind === 'scopeDone') {
+      const done = top.flatMap(leavesOf).every((l) => l.curProgressPct >= 100);
+      if (done) return 100;
     }
-    return null;
+    const weight = top.reduce((s, n) => s + n.bobot, 0);
+    const pct =
+      weight > 0
+        ? (top.reduce((s, n) => s + n.curWF, 0) / weight) * 100
+        : top.reduce((s, n) => s + n.curProgressPct, 0) / top.length;
+    // "Every row finished" is never reached by a rounded combined figure.
+    return t.condition.kind === 'scopeDone' ? Math.min(pct, 99.99) : pct;
   };
 
   const contract = row.contract ?? 0;
+  const money = deriveWeights(loadWeightNodes(projectId), contract || undefined).valueOf;
+  const budget = (scope: string[]) => topOf(scope, parentOf).reduce((s, id) => s + (money.get(id) ?? 0), 0);
   const raw = parseTermins(row.raw);
-  const { terms, totals } = readTermins(raw, contract, built.weeks, currentWeek, valueAt);
+  const { terms, totals } = readTermins(raw, contract, built.weeks, currentWeek, valueAt, budget);
+  const parents = new Set(pdb.wbsItems.map((i) => i.parentId).filter(Boolean));
 
   return {
     projectName: row.name,
@@ -85,7 +118,16 @@ export function billingViewOf(projectId: string): BillingView | null {
     raw,
     terms,
     totals,
-    nodes: pdb.wbsItems.map((i) => ({ id: i.id, label: `${i.wbsCode} ${i.deskripsi}` })),
+    nodes: [...pdb.wbsItems]
+      .sort((a, b) => a.order - b.order)
+      .map((i) => ({
+        id: i.id,
+        parentId: i.parentId,
+        code: i.wbsCode,
+        name: i.deskripsi,
+        value: money.get(i.id) ?? 0,
+        isLeaf: !parents.has(i.id),
+      })),
   };
 }
 

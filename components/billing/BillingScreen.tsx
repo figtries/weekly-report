@@ -3,15 +3,34 @@
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { m } from 'framer-motion';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ListTree, Pencil, Plus, Receipt, Trash2, TriangleAlert } from 'lucide-react';
 
+import { Reveal } from '@/components/motion/Reveal';
 import { pressMotion } from '@/components/motion/Press';
+import PageHeader from '@/components/layout/PageHeader';
+import DateField from '@/components/ui/DateField';
+import MoneyInput from '@/components/ui/MoneyInput';
 import NativeSelect from '@/components/ui/NativeSelect';
+import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { formatMoney } from '@/lib/currency';
+import { MOTION, TYPE } from '@/lib/design';
 import { saveTerminsAction } from '@/lib/termins-actions';
-import { gapMessageOf, type Condition, type Termin } from '@/lib/termins';
+import {
+  amountOf,
+  overlapsOf,
+  topOf,
+  totalsOf,
+  type Condition,
+  type Termin,
+  type TerminRead,
+  type ValueKind,
+} from '@/lib/termins';
 import type { BillingView } from '@/lib/termins-read';
+import { cn } from '@/lib/utils';
+
+import PlanPicker from './PlanPicker';
 
 interface Props {
   view: BillingView;
@@ -20,38 +39,152 @@ interface Props {
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
+const fmtDate = (d: string) =>
+  new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const fmtPct = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
 
 /** Export Excel's outline face, for the per-row presses. */
 const outlineBtn =
-  'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-chart-1/40 bg-card px-4 text-sm font-semibold text-chart-1 shadow-sm transition-colors duration-300 ease-ios hover:bg-chart-1/10 disabled:opacity-50 sm:h-9';
+  'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-chart-1/40 bg-card px-4 text-sm font-semibold text-chart-1 shadow-sm transition-colors duration-300 ease-ios hover:bg-chart-1/10 disabled:opacity-50 sm:h-10';
+
+/** Form controls at the app's touch size: shadcn's default is 32px on desktop. */
+const field = 'h-11 text-base sm:h-10 md:text-sm';
+const box =
+  'h-11 w-full min-w-0 rounded-lg border bg-transparent px-3 text-base tabular-nums outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-10 md:text-sm';
+const inBox = 'h-11 min-w-0 flex-1 bg-transparent px-3 text-base tabular-nums outline-none sm:h-10 md:text-sm';
+
+/**
+ * The money's four states, one colour each, from the chart tokens already in the
+ * app (done = emerald, actual = blue, at risk = amber, dormant = slate). The bar
+ * and the rail beside it share them, so each figure is stated once.
+ */
+const FLOW = [
+  {
+    key: 'paid',
+    label: 'Paid',
+    fill: 'bg-chart-3',
+    tile: 'border-chart-3/30 bg-chart-3/10',
+    text: 'text-emerald-600 dark:text-emerald-400',
+  },
+  {
+    key: 'unpaid',
+    label: 'Invoiced, unpaid',
+    fill: 'bg-chart-1',
+    tile: 'border-chart-1/30 bg-chart-1/10',
+    text: 'text-chart-1',
+  },
+  {
+    key: 'notBilledYet',
+    label: 'Due, not invoiced',
+    fill: 'bg-chart-4',
+    tile: 'border-chart-4/40 bg-chart-4/15',
+    text: 'text-amber-700 dark:text-amber-400',
+  },
+  {
+    key: 'rest',
+    label: 'Not due yet',
+    fill: 'bg-chart-5/40',
+    tile: 'border-border bg-muted/50',
+    text: 'text-muted-foreground',
+  },
+] as const;
+
+type Stage = 'paid' | 'billed' | 'billable' | 'held' | 'waiting';
+
+/** Every pill one fixed size; the colour carries the state, the words stay. */
+const STAGE: Record<Stage, { label: string; chip: string; bar: string }> = {
+  paid: { label: 'Paid', chip: 'bg-ok-soft text-ok', bar: 'bg-chart-3' },
+  billed: { label: 'Invoiced', chip: 'bg-chart-1/10 text-chart-1', bar: 'bg-chart-3' },
+  billable: { label: 'Due', chip: 'bg-chart-4/15 text-amber-700 dark:text-amber-400', bar: 'bg-chart-3' },
+  held: { label: 'Pending weights', chip: 'bg-muted text-muted-foreground', bar: 'bg-chart-5' },
+  waiting: { label: 'Not due yet', chip: 'bg-muted text-muted-foreground', bar: 'bg-chart-1' },
+};
+
+function stageOf(t: TerminRead): Stage {
+  if (t.paid) return 'paid';
+  if (t.billed) return 'billed';
+  if (t.reached) return 'billable';
+  if (t.held) return 'held';
+  return 'waiting';
+}
 
 function blankTermin(n: number): Termin {
   return {
     id: `t${Date.now()}-${n}`,
     name: '',
-    valueKind: 'percent',
+    scope: [],
+    valueKind: 'budget',
     value: 0,
-    condition: { kind: 'project', threshold: 100 },
+    condition: { kind: 'scope', threshold: 100 },
     ticked: null,
     billed: null,
     paid: null,
+    issue: null,
   };
 }
+
+const coverText = { muted: 'text-muted-foreground', ok: 'text-ok', bad: 'text-bad' } as const;
+
+/** How much of the contract the milestones cover, in words. */
+function coverOf(pct: number, count: number): { text: string; tone: 'muted' | 'ok' | 'bad' } {
+  if (count === 0) return { text: 'Nothing set up yet', tone: 'muted' };
+  const gap = Math.round((100 - pct) * 100) / 100;
+  if (Math.abs(gap) <= 0.01) return { text: 'Covers full contract', tone: 'ok' };
+  return gap > 0
+    ? { text: `${fmtPct(gap)} of contract not covered`, tone: 'bad' }
+    : { text: `Over contract by ${fmtPct(-gap)}`, tone: 'bad' };
+}
+
+const VALUE_KINDS: { key: ValueKind; label: string }[] = [
+  { key: 'budget', label: 'Budget' },
+  { key: 'percent', label: '% of contract' },
+  { key: 'amount', label: 'Fixed amount' },
+];
+
+const CONDITIONS: { key: Condition['kind']; label: string }[] = [
+  { key: 'scope', label: 'Work reaches %' },
+  { key: 'scopeDone', label: 'Work complete' },
+  { key: 'project', label: 'Project reaches %' },
+  { key: 'manual', label: 'Set manually' },
+];
 
 export default function BillingScreen({ view, projectId, canEdit }: Props) {
   const router = useRouter();
   const [draft, setDraft] = useState<Termin[]>(view.raw);
+  const [editing, setEditing] = useState(false);
+  const [picking, setPicking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const labelOf = useMemo(() => new Map(view.nodes.map((n) => [n.id, n.label])), [view.nodes]);
+  const plan = useMemo(() => {
+    const byId = new Map(view.nodes.map((n) => [n.id, n]));
+    const kids = new Map<string, string[]>();
+    for (const n of view.nodes) if (n.parentId) kids.set(n.parentId, [...(kids.get(n.parentId) ?? []), n.id]);
+    const parentOf = (id: string) => byId.get(id)?.parentId ?? null;
+    const budget = (scope: string[]) => topOf(scope, parentOf).reduce((s, id) => s + (byId.get(id)?.value ?? 0), 0);
+    const under = (id: string): string[] => [id, ...(kids.get(id) ?? []).flatMap(under)];
+    return { byId, parentOf, budget, under };
+  }, [view.nodes]);
+
   const money = (v: number) => formatMoney(v, view.currency);
-  const gap = gapMessageOf(draft, view.contract);
+  const contract = view.contract;
+  const overlaps = overlapsOf(draft, plan.parentOf);
   const { terms, totals } = view;
 
+  const flowValue = {
+    paid: totals.paid,
+    unpaid: totals.unpaid,
+    notBilledYet: totals.notBilledYet,
+    rest: Math.max(0, totals.contract - totals.paid - totals.unpaid - totals.notBilledYet),
+  };
+  const share = (v: number) => (contract > 0 ? (v / contract) * 100 : 0);
+  const pctOfDraft = (t: Termin) => (t.valueKind === 'percent' ? t.value : share(amountOf(t, contract, plan.budget)));
+  const draftPct = draft.reduce((s, t) => s + pctOfDraft(t), 0);
+  const storedCover = coverOf(totals.totalPct, terms.length);
+  const draftCover = coverOf(totalsOf(draft, contract, plan.budget).totalPct, draft.length);
+
   // Every change goes to the server as the whole list, so the store is never half-written.
-  function save(next: Termin[]) {
-    setDraft(next);
+  function save(next: Termin[], after?: () => void) {
     setError(null);
     startTransition(async () => {
       const res = await saveTerminsAction(projectId, next);
@@ -59,7 +192,11 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
         setError(res.error);
         return;
       }
-      router.refresh();
+      // One transition: the editor closes in the same commit as the refreshed list, never over stale rows.
+      startTransition(() => {
+        router.refresh();
+        after?.();
+      });
     });
   }
 
@@ -67,204 +204,772 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
     setDraft((d) => d.map((t, k) => (k === i ? { ...t, ...p } : t)));
   }
 
-  const rowAction = (label: string, next: Termin[]) => (
-    <m.button type="button" {...pressMotion} disabled={pending} onClick={() => save(next)} className={outlineBtn}>
+  /** A status change writes the stored list, and the setup draft follows it. */
+  function saveOne(id: string, p: Partial<Termin>, after?: () => void) {
+    const apply = (list: Termin[]) => list.map((t) => (t.id === id ? { ...t, ...p } : t));
+    save(apply(view.raw), () => {
+      setDraft(apply);
+      after?.();
+    });
+  }
+
+  function startEditing() {
+    setDraft(view.raw.length ? view.raw : [blankTermin(0)]);
+    setError(null);
+    setEditing(true);
+  }
+  function stopEditing() {
+    setDraft(view.raw);
+    setPicking(null);
+    setError(null);
+    setEditing(false);
+  }
+
+  const scopeText = (t: Termin) => {
+    const top = topOf(t.scope, plan.parentOf);
+    if (top.length === 0) return null;
+    const names = top.map((id) => plan.byId.get(id)?.name ?? 'A removed row');
+    return names.length <= 3 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+  };
+
+  const conditionText = (t: Termin) => {
+    const c = t.condition;
+    if (c.kind === 'manual') return 'Due when set manually';
+    if (c.kind === 'project') return `Due when the project reaches ${c.threshold}%`;
+    const part = scopeText(t) ?? 'the work';
+    return c.kind === 'scopeDone' ? `Due when ${part} is complete` : `Due when ${part} reaches ${c.threshold}%`;
+  };
+
+  return (
+    <div className="space-y-4 sm:space-y-6">
+      <PageHeader title="Payment milestones">
+        <span className="font-semibold text-foreground">{view.projectName}</span> · Week {view.currentWeek}
+      </PageHeader>
+
+      {/* ---- Hero: where the contract's money stands. Layout is the approved one; only the
+           figures take their state's colour, so the meaning reads before the number. ---- */}
+      <Reveal>
+        <Card className="py-0">
+          <CardContent className="grid gap-6 p-4 sm:p-6 lg:grid-cols-[1.15fr_1fr] lg:gap-8">
+            <div className="min-w-0">
+              <p className={TYPE.statLabel}>Contract value</p>
+              <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">
+                {money(totals.contract)}
+              </p>
+
+              <div className="mt-5 grid gap-3 min-[420px]:grid-cols-2">
+                {[
+                  { l: 'Due', v: totals.billable, text: 'text-amber-600 dark:text-amber-400' },
+                  { l: 'Invoiced', v: totals.billed, text: 'text-chart-1' },
+                ].map((s) => (
+                  <div key={s.l} className="min-w-0 rounded-lg bg-muted/50 px-3.5 py-3">
+                    <p className={TYPE.statLabel}>{s.l}</p>
+                    <p className={cn(TYPE.figure, 'mt-1 truncate', s.v > 0 && s.text)}>{money(s.v)}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
+                      {share(s.v).toFixed(2)}% of contract
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5 flex h-3 w-full overflow-hidden rounded-full bg-muted">
+                {FLOW.map((f) => {
+                  const w = share(flowValue[f.key]);
+                  return w > 0 ? (
+                    <div key={f.key} className={cn('animate-bar-grow h-full', f.fill)} style={{ width: `${w}%` }} />
+                  ) : null;
+                })}
+              </div>
+            </div>
+
+            <ul className="divide-y self-center border-t pt-1 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
+              {FLOW.map((f) => (
+                <li key={f.key} className="flex items-center gap-3 py-3">
+                  <span className={cn('size-2.5 shrink-0 rounded-full', f.fill)} aria-hidden />
+                  <span className="min-w-0 flex-1 text-sm text-muted-foreground">{f.label}</span>
+                  <span className={cn('text-sm font-semibold tabular-nums', flowValue[f.key] > 0 && f.text)}>
+                    {money(flowValue[f.key])}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      </Reveal>
+
+      {view.held && (
+        <Reveal delay={MOTION.stagger}>
+          <div className="flex items-start gap-3 rounded-lg border border-chart-4/40 bg-chart-4/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <p>Progress-based milestones wait until weights reach 100%. Manual ones still work.</p>
+          </div>
+        </Reveal>
+      )}
+
+      <Reveal delay={MOTION.stagger * 2}>
+        {!editing ? (
+          /* ---- The milestones, as the app reads them ---- */
+          <Card className="gap-0 py-0">
+            <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6">
+              <div className="min-w-0">
+                <h2 className={TYPE.cardTitle}>Milestones</h2>
+                {terms.length > 0 && (
+                  <p className={cn('mt-0.5 text-[13px] font-medium', coverText[storedCover.tone])}>
+                    {storedCover.text}
+                  </p>
+                )}
+              </div>
+              {canEdit && terms.length > 0 && (
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  aria-label="Edit milestones"
+                  className={cn(outlineBtn, 'shrink-0')}
+                >
+                  <Pencil className="size-4" aria-hidden />
+                  <span className="hidden sm:inline">Edit milestones</span>
+                  <span className="sm:hidden">Edit</span>
+                </button>
+              )}
+            </div>
+
+            {terms.length === 0 ? (
+              <div className="flex flex-col items-center px-6 py-12 text-center">
+                <span className="flex size-12 items-center justify-center rounded-full bg-chart-1/10 text-chart-1">
+                  <Receipt className="size-6" aria-hidden />
+                </span>
+                <p className="mt-3 text-[15px] font-semibold">No payment milestones yet</p>
+                <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                  Set each one up: the work it covers, its value and when it falls due.
+                </p>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={startEditing}
+                    className="btn-primary mt-4 flex h-11 items-center gap-1.5 rounded-lg px-5 text-sm font-semibold"
+                  >
+                    <Plus className="size-4" aria-hidden />
+                    Set up milestones
+                  </button>
+                )}
+              </div>
+            ) : (
+              <ul className="divide-y">
+                {terms.map((t, i) => (
+                  <TerminRow
+                    key={t.id}
+                    t={t}
+                    n={i + 1}
+                    canEdit={canEdit}
+                    pending={pending}
+                    currentWeek={view.currentWeek}
+                    money={money}
+                    conditionText={conditionText(t)}
+                    onSave={(p, after) => saveOne(t.id, p, after)}
+                  />
+                ))}
+              </ul>
+            )}
+            {error && <p className="border-t px-4 py-3 text-sm text-destructive sm:px-6">{error}</p>}
+          </Card>
+        ) : (
+          /* ---- Editing: each milestone is a part of the plan ---- */
+          <Card className="gap-0 py-0">
+            <div className="border-b px-4 py-3.5 sm:px-6">
+              <h2 className={TYPE.cardTitle}>Edit milestones</h2>
+              <p className={cn('mt-0.5 text-[13px] font-medium', coverText[draftCover.tone])}>{draftCover.text}</p>
+            </div>
+
+            <div className="space-y-4 p-4 sm:p-6">
+              {draft.length === 0 && <p className="text-sm text-muted-foreground">Press Add milestone to start.</p>}
+
+              {draft.map((t, i) => {
+                const amount = amountOf(t, contract, plan.budget);
+                const rest = Math.round((100 - (draftPct - pctOfDraft(t))) * 100) / 100;
+                const needsWork =
+                  t.condition.kind === 'scope' || t.condition.kind === 'scopeDone' || t.valueKind === 'budget';
+                const takenBy = new Map<string, number[]>();
+                draft.forEach((u, j) => {
+                  if (j === i) return;
+                  for (const id of u.scope.flatMap(plan.under)) takenBy.set(id, [...(takenBy.get(id) ?? []), j + 1]);
+                });
+                const shared = overlaps.get(i);
+                const part = scopeText(t);
+                const asksProgress = t.condition.kind === 'scope' || t.condition.kind === 'project';
+                return (
+                  <section key={t.id} className="rounded-lg border bg-card">
+                    <div className="flex items-center justify-between gap-3 border-b px-3 py-2.5 sm:px-4">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-sm font-semibold tabular-nums text-chart-1">
+                          {i + 1}
+                        </span>
+                        <span className="min-w-0 truncate text-sm font-semibold">
+                          {t.name.trim() || `Milestone ${i + 1}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${t.name.trim() || `milestone ${i + 1}`}`}
+                        onClick={() => setDraft((d) => d.filter((_, k) => k !== i))}
+                        className="btn-cancel flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-sm sm:h-10"
+                      >
+                        <Trash2 className="size-4" aria-hidden />
+                        <span className="hidden sm:inline">Remove</span>
+                      </button>
+                    </div>
+
+                    <div className="divide-y">
+                      <Step title="Name">
+                        <Input
+                          className={field}
+                          placeholder="e.g. Down payment"
+                          value={t.name}
+                          onChange={(e) => patch(i, { name: e.target.value })}
+                        />
+                      </Step>
+
+                      <Step title="Covers" hint="Pick from the plan. A heading includes everything under it.">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                          <div className="min-w-0 flex-1 rounded-lg bg-muted/50 px-3 py-2.5">
+                            <p className={cn('text-sm', part ? 'font-medium' : 'text-muted-foreground')}>
+                              {part ?? 'No work picked'}
+                            </p>
+                            {part && (
+                              <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
+                                Budget {money(plan.budget(t.scope))}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPicking(picking === t.id ? null : t.id)}
+                            className={cn(outlineBtn, 'w-full sm:w-auto')}
+                          >
+                            <ListTree className="size-4" aria-hidden />
+                            {picking === t.id ? 'Done' : part ? 'Change' : 'Pick work'}
+                          </button>
+                        </div>
+                        {shared && (
+                          <p className="mt-2 text-sm text-bad">
+                            Also in milestone {shared.map((j) => j + 1).join(', ')}: would be billed twice.
+                          </p>
+                        )}
+                        {needsWork && !part && picking !== t.id && (
+                          <p className="mt-2 text-sm text-bad">Pick the work it covers.</p>
+                        )}
+                        {picking === t.id && (
+                          <div className="mt-3">
+                            <PlanPicker
+                              nodes={view.nodes}
+                              scope={t.scope}
+                              onChange={(scope) => patch(i, { scope })}
+                              takenBy={takenBy}
+                              money={money}
+                            />
+                          </div>
+                        )}
+                      </Step>
+
+                      <Step title="Value">
+                        <Segmented
+                          options={VALUE_KINDS}
+                          value={t.valueKind}
+                          onChange={(valueKind) =>
+                            // Switching keeps the money: the typed figure starts from what it was worth.
+                            patch(i, {
+                              valueKind,
+                              value:
+                                valueKind === 'percent'
+                                  ? Math.round(share(amount) * 100) / 100
+                                  : valueKind === 'amount'
+                                    ? Math.round(amount)
+                                    : 0,
+                            })
+                          }
+                        />
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                          {t.valueKind === 'budget' && (
+                            <p className="text-[15px] font-semibold tabular-nums">
+                              {part ? money(amount) : 'Pick work first'}
+                            </p>
+                          )}
+                          {t.valueKind === 'percent' && (
+                            <div className="flex w-32 items-center rounded-lg border bg-card">
+                              <PercentBox value={t.value} onValue={(value) => patch(i, { value })} className={inBox} />
+                              <span className="pr-3 text-sm text-muted-foreground">%</span>
+                            </div>
+                          )}
+                          {t.valueKind === 'amount' && (
+                            <div className="flex w-full items-center rounded-lg border bg-card sm:max-w-72">
+                              <span className="pl-3 text-sm text-muted-foreground">{view.currency}</span>
+                              <MoneyInput
+                                defaultValue={t.value ? String(t.value) : ''}
+                                resetKey={`${t.id}-${t.valueKind}-${t.value === 0 ? 0 : 'x'}`}
+                                onValueChange={(raw) => patch(i, { value: raw === '' ? 0 : Number(raw) })}
+                                placeholder="0"
+                                className={inBox}
+                              />
+                            </div>
+                          )}
+                          {(t.valueKind !== 'budget' || part) && (
+                            <span className="text-sm tabular-nums text-muted-foreground">
+                              {t.valueKind === 'percent'
+                                ? `= ${money(amount)}`
+                                : `= ${fmtPct(share(amount))} of contract`}
+                            </span>
+                          )}
+                        </div>
+                        {t.valueKind !== 'budget' && rest > 0 && Math.abs(rest - pctOfDraft(t)) > 0.01 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patch(i, {
+                                value: t.valueKind === 'percent' ? rest : Math.round((contract * rest) / 100),
+                              })
+                            }
+                            className="btn-cancel mt-2 h-11 rounded-lg px-3.5 text-sm font-medium sm:h-10"
+                          >
+                            Fill remaining {fmtPct(rest)}
+                          </button>
+                        )}
+                      </Step>
+
+                      <Step title="Due when">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                          <NativeSelect
+                            aria-label="Due when"
+                            className={cn(field, 'sm:flex-1')}
+                            value={t.condition.kind}
+                            onChange={(e) => {
+                              const kind = e.target.value as Condition['kind'];
+                              patch(i, {
+                                condition:
+                                  kind === 'manual' || kind === 'scopeDone'
+                                    ? { kind }
+                                    : { kind, threshold: t.condition.threshold ?? 100 },
+                              });
+                            }}
+                          >
+                            {CONDITIONS.map((c) => (
+                              <option key={c.key} value={c.key}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                          {asksProgress && (
+                            <label className="flex shrink-0 items-center gap-2">
+                              <span className="text-sm text-muted-foreground">Progress</span>
+                              <span className="flex w-28 items-center rounded-lg border bg-card">
+                                <PercentBox
+                                  value={t.condition.threshold ?? 0}
+                                  onValue={(threshold) => patch(i, { condition: { ...t.condition, threshold } })}
+                                  className={inBox}
+                                />
+                                <span className="pr-3 text-sm text-muted-foreground">%</span>
+                              </span>
+                            </label>
+                          )}
+                        </div>
+                        <p className="mt-2 text-sm text-muted-foreground">{conditionText(t)}.</p>
+                      </Step>
+                    </div>
+                  </section>
+                );
+              })}
+
+              {error && <p className="text-sm text-destructive">{error}</p>}
+            </div>
+
+            <div className="flex flex-col-reverse gap-3 border-t bg-muted/30 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <button
+                type="button"
+                onClick={() => setDraft((d) => [...d, blankTermin(d.length)])}
+                className="btn-cancel flex h-11 items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-medium"
+              >
+                <Plus className="size-4" aria-hidden />
+                Add milestone
+              </button>
+              <div className="grid grid-cols-2 gap-3 sm:flex">
+                <button
+                  type="button"
+                  onClick={stopEditing}
+                  className="btn-cancel h-11 rounded-lg px-5 text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() =>
+                    save(draft, () => {
+                      setPicking(null);
+                      setEditing(false);
+                    })
+                  }
+                  className="btn-primary flex h-11 items-center justify-center gap-1.5 rounded-lg px-5 text-sm font-semibold"
+                >
+                  <Check className="size-4" aria-hidden />
+                  {pending ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </Card>
+        )}
+      </Reveal>
+    </div>
+  );
+}
+
+/** One question of a milestone's setup: a title, an optional hint, the answer below. */
+function Step({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="px-3 py-4 sm:px-4">
+      <p className="text-sm font-semibold">{title}</p>
+      {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
+      <div className="mt-2.5">{children}</div>
+    </div>
+  );
+}
+
+type Mode = 'billing' | 'paid' | 'issue';
+
+/** One milestone as the app reads it, with its status and the editor that moves it. */
+function TerminRow({
+  t,
+  n,
+  canEdit,
+  pending,
+  currentWeek,
+  money,
+  conditionText,
+  onSave,
+}: {
+  t: TerminRead;
+  n: number;
+  canEdit: boolean;
+  pending: boolean;
+  currentWeek: number;
+  money: (v: number) => string;
+  conditionText: string;
+  onSave: (p: Partial<Termin>, after?: () => void) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(today());
+  const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState(false);
+
+  const stage = STAGE[stageOf(t)];
+  const progress = t.condition.kind !== 'manual' && !t.held;
+  const target = t.condition.kind === 'scopeDone' ? 100 : (t.condition.threshold ?? 100);
+  const now = t.reached ? target : (t.nowValue ?? 0);
+  const fill = target > 0 ? Math.min(100, (now / target) * 100) : 100;
+
+  function start(next: Mode) {
+    setMode(next);
+    setDate(today());
+    setNoteError(false);
+    if (next === 'billing') setAmount(String(Math.round(t.amount)));
+    if (next === 'paid') setAmount(String(Math.round(t.billed?.amount ?? t.amount)));
+    if (next === 'issue') setNote('');
+  }
+  const close = () => {
+    setOpen(false);
+    setMode(null);
+  };
+
+  function confirm() {
+    if (mode === 'issue') {
+      if (!note.trim()) {
+        setNoteError(true);
+        return;
+      }
+      onSave({ issue: { note: note.trim(), date } }, close);
+      return;
+    }
+    const value = Number(amount || 0);
+    if (mode === 'billing') onSave({ billed: { amount: value, date } }, close);
+    if (mode === 'paid') onSave({ paid: { amount: value, date } }, close);
+  }
+
+  const choice = (label: string, onClick: () => void, tone: 'blue' | 'red' | 'plain' = 'blue') => (
+    <m.button
+      type="button"
+      {...pressMotion}
+      disabled={pending}
+      onClick={onClick}
+      className={cn(
+        outlineBtn,
+        'w-full sm:w-auto',
+        tone === 'red' && 'border-bad/40 text-bad hover:bg-bad-soft',
+        tone === 'plain' && 'border-border text-foreground hover:bg-muted',
+      )}
+    >
       {label}
     </m.button>
   );
 
   return (
-    <div className="space-y-4">
-      <header className="animate-enter">
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Billing</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {view.projectName} · Week {view.currentWeek} · Contract {money(totals.contract)}
-        </p>
-      </header>
+    <li className="px-4 py-4 sm:px-6">
+      <div className="flex gap-3 sm:gap-4">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-sm font-semibold tabular-nums text-chart-1">
+          {n}
+        </span>
 
-      <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        {[
-          { l: 'Billable', v: totals.billable },
-          { l: 'Billed', v: totals.billed },
-          { l: 'Paid', v: totals.paid },
-          { l: 'Not billed yet', v: totals.notBilledYet },
-          { l: 'Unpaid', v: totals.unpaid },
-        ].map((s, i) => (
-          <div key={s.l} className={`animate-enter stagger-${i + 1} rounded-xl border bg-card p-3`}>
-            <dt className="text-[11px] text-muted-foreground">{s.l}</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">{money(s.v)}</dd>
+        <div className="min-w-0 flex-1">
+          {/* The amount sits on the card's right edge in every row, so the column reads down. */}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <p className="min-w-0 text-[15px] font-semibold">{t.name || `Milestone ${n}`}</p>
+            <p className="text-base font-semibold tabular-nums sm:text-lg">{money(t.amount)}</p>
           </div>
-        ))}
-      </dl>
 
-      {view.held && (
-        <p className="rounded-lg border border-dashed border-amber-500/50 bg-amber-500/5 px-3 py-2.5 text-xs text-amber-700 dark:text-amber-400">
-          Progress conditions are held until the weights close. Manual termins still work.
-        </p>
-      )}
+          <div className="mt-1 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6">
+            <div className="min-w-0">
+              <p className="text-sm text-muted-foreground">{conditionText}</p>
 
-      <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="border-b p-4 pb-3">
-          <h2 className="text-sm font-semibold">Termins</h2>
-          <p className="text-xs text-muted-foreground">
-            {totals.totalPct}% of the contract is set up{gap ? ` · ${gap}` : ''}
-          </p>
-        </div>
-        <ul className="divide-y">
-          {terms.map((t, i) => (
-            <li key={t.id} className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center">
-              <div className="min-w-0">
-                <div className="font-medium">
-                  {t.name || 'Untitled termin'} <span className="font-normal text-muted-foreground">· {money(t.amount)}</span>
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Billable when{' '}
-                  {t.condition.kind === 'manual'
-                    ? 'ticked by hand'
-                    : `${t.condition.kind === 'project' ? 'project progress' : (labelOf.get(t.condition.nodeId ?? '') ?? 'row')} reaches ${t.condition.threshold}%`}
-                </div>
-                <div className={`mt-1 text-xs font-medium ${t.reached ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}`}>
-                  {t.reached
-                    ? t.condition.kind === 'manual'
-                      ? `Reached · ticked ${t.ticked}`
-                      : `Reached${t.reachedWeek !== null ? ` in week ${t.reachedWeek}` : ''}`
-                    : t.held
-                      ? 'Held until the weights close'
-                      : t.condition.kind === 'manual'
-                        ? 'Not ticked yet'
-                        : `Not yet · now ${t.nowValue ?? 0}%`}
-                  {t.reached && !t.billed && ' · not billed yet'}
-                  {t.billed && ` · billed ${money(t.billed.amount)} on ${t.billed.date}`}
-                  {t.paid && ` · paid ${money(t.paid.amount)} on ${t.paid.date}`}
-                </div>
-              </div>
-
-              {canEdit && (
-                <div className="flex flex-wrap gap-2 sm:justify-end">
-                  {t.condition.kind === 'manual' &&
-                    !t.reached &&
-                    rowAction('Tick reached', draft.map((d, k) => (k === i ? { ...d, ticked: today() } : d)))}
-                  {t.reached &&
-                    !t.billed &&
-                    rowAction('Mark billed', draft.map((d, k) => (k === i ? { ...d, billed: { amount: t.amount, date: today() } } : d)))}
-                  {t.billed &&
-                    !t.paid &&
-                    rowAction(
-                      'Mark paid',
-                      draft.map((d, k) => (k === i && t.billed ? { ...d, paid: { amount: t.billed.amount, date: today() } } : d))
-                    )}
+              {progress && (
+                <div className="mt-2.5 flex items-center gap-3">
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={cn('animate-bar-grow h-full rounded-full', stage.bar)}
+                      style={{ width: `${fill}%` }}
+                    />
+                  </div>
+                  <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+                    {t.reached
+                      ? `Due since week ${t.reachedWeek ?? currentWeek}`
+                      : `Now ${(t.nowValue ?? 0).toFixed(2)}% of ${target}%`}
+                  </span>
                 </div>
               )}
-            </li>
-          ))}
-          {terms.length === 0 && <li className="p-4 text-sm text-muted-foreground">No termins set up yet.</li>}
-        </ul>
-      </section>
 
-      {canEdit && (
-        <section className="overflow-hidden rounded-xl border bg-card">
-          <div className="border-b p-4 pb-3">
-            <h2 className="text-sm font-semibold">Set up termins</h2>
-            <p className="text-xs text-muted-foreground">
-              Write each termin the way the contract words it, then pick what makes it billable.
-            </p>
-          </div>
-          <div className="space-y-3 p-4">
-            {draft.map((t, i) => (
-              <div key={t.id} className="grid gap-2 rounded-xl border bg-background/40 p-3 sm:grid-cols-[1.4fr_9rem_7rem]">
-                <Input placeholder="Name, e.g. Progress 30%" value={t.name} onChange={(e) => patch(i, { name: e.target.value })} />
-                <NativeSelect value={t.valueKind} onChange={(e) => patch(i, { valueKind: e.target.value as Termin['valueKind'] })}>
-                  <option value="percent">% of contract</option>
-                  <option value="amount">{view.currency}</option>
-                </NativeSelect>
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  value={t.value}
-                  onChange={(e) => patch(i, { value: Number(e.target.value) })}
-                  aria-label="Value"
-                />
+              {(t.ticked || t.billed || t.paid) && (
+                <p className="mt-2 text-[13px] tabular-nums text-muted-foreground">
+                  {[
+                    t.condition.kind === 'manual' && t.ticked && `Set due ${fmtDate(t.ticked)}`,
+                    t.billed && `Invoiced ${money(t.billed.amount)} on ${fmtDate(t.billed.date)}`,
+                    t.paid && `Paid ${money(t.paid.amount)} on ${fmtDate(t.paid.date)}`,
+                    t.paid &&
+                      t.billed &&
+                      t.paid.amount < t.billed.amount &&
+                      `${money(t.billed.amount - t.paid.amount)} short`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+              {t.billed && !t.reached && (
+                <p className="mt-1 text-[13px] text-amber-700 dark:text-amber-400">Invoiced before due.</p>
+              )}
+              {t.issue && (
+                <p className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">
+                  <span className="font-semibold">On hold since {fmtDate(t.issue.date)}:</span> {t.issue.note}
+                </p>
+              )}
+            </div>
 
-                <NativeSelect
-                  wrapperClassName={t.condition.kind === 'manual' ? 'sm:col-span-3' : 'sm:col-span-2'}
-                  value={t.condition.kind}
-                  onChange={(e) => {
-                    const kind = e.target.value as Condition['kind'];
-                    patch(i, {
-                      condition: kind === 'manual' ? { kind } : { kind, threshold: t.condition.threshold ?? 100, nodeId: t.condition.nodeId ?? view.nodes[0]?.id },
-                    });
-                  }}
-                >
-                  <option value="project">Billable when project progress reaches</option>
-                  <option value="node">Billable when a work package or activity reaches</option>
-                  <option value="manual">Billable when I tick it</option>
-                </NativeSelect>
-                {t.condition.kind !== 'manual' && (
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    max={100}
-                    value={t.condition.threshold ?? 0}
-                    onChange={(e) => patch(i, { condition: { ...t.condition, threshold: Number(e.target.value) } })}
-                    aria-label="Percent"
-                  />
-                )}
-
-                {t.condition.kind === 'node' && (
-                  <NativeSelect
-                    wrapperClassName="sm:col-span-3"
-                    value={t.condition.nodeId ?? ''}
-                    onChange={(e) => patch(i, { condition: { ...t.condition, nodeId: e.target.value } })}
-                  >
-                    {view.nodes.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                )}
-
-                <div className="flex justify-end sm:col-span-3">
-                  <button
-                    type="button"
-                    onClick={() => setDraft((d) => d.filter((_, k) => k !== i))}
-                    className="btn-cancel flex h-11 items-center gap-1.5 rounded-lg px-4 text-sm sm:h-9"
-                  >
-                    <Trash2 className="size-4" aria-hidden />
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ))}
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setDraft((d) => [...d, blankTermin(d.length)])}
-                className="btn-cancel flex h-11 items-center gap-1.5 rounded-lg px-4 text-sm"
-              >
-                <Plus className="size-4" aria-hidden />
-                Add termin
-              </button>
-              <div className="flex flex-wrap items-center gap-3">
-                {gap && <span className="text-xs font-medium text-red-600 dark:text-red-400">{gap}</span>}
+            <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+              {canEdit ? (
                 <button
                   type="button"
-                  disabled={pending}
-                  onClick={() => save(draft)}
-                  className="btn-primary flex h-11 items-center gap-1.5 rounded-lg px-5 text-sm font-medium"
+                  aria-expanded={open}
+                  aria-label={`Status: ${stage.label}. Update`}
+                  onClick={() => (open ? close() : setOpen(true))}
+                  className={cn(
+                    'inline-flex h-11 w-44 items-center justify-between gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold transition-opacity hover:opacity-80 sm:h-10',
+                    stage.chip,
+                  )}
                 >
-                  <Check className="size-4" aria-hidden />
-                  {pending ? 'Saving…' : 'Save termins'}
+                  {stage.label}
+                  <ChevronDown
+                    className={cn('size-4 transition-transform duration-300 ease-ios', open && 'rotate-180')}
+                  />
                 </button>
-              </div>
+              ) : (
+                <span
+                  className={cn(
+                    'inline-flex h-10 w-44 items-center justify-center rounded-lg text-[13px] font-semibold',
+                    stage.chip,
+                  )}
+                >
+                  {stage.label}
+                </span>
+              )}
+              {t.issue && (
+                <span className="inline-flex h-8 w-44 items-center justify-center rounded-lg bg-bad-soft text-[13px] font-semibold text-bad">
+                  On hold
+                </span>
+              )}
             </div>
-            {error && <p className="text-xs text-destructive">{error}</p>}
           </div>
-        </section>
-      )}
+
+          {open && canEdit && (
+            <div className="animate-fade-in-up mt-3 rounded-lg border bg-muted/30 p-3 sm:p-4">
+              {mode === null ? (
+                <>
+                  <p className="mb-2.5 text-sm font-semibold">Update status</p>
+                  <div className="grid gap-2 sm:flex sm:flex-wrap">
+                    {t.condition.kind === 'manual' &&
+                      !t.ticked &&
+                      choice('Set due', () => onSave({ ticked: today() }, close))}
+                    {!t.billed && choice('Mark invoiced', () => start('billing'))}
+                    {t.billed && !t.paid && choice('Mark paid', () => start('paid'))}
+                    {t.issue
+                      ? choice('Release hold', () => onSave({ issue: null }, close), 'plain')
+                      : choice('Put on hold', () => start('issue'), 'red')}
+                    {t.paid
+                      ? choice('Undo payment', () => onSave({ paid: null }, close), 'plain')
+                      : t.billed
+                        ? choice('Undo invoice', () => onSave({ billed: null }, close), 'plain')
+                        : t.condition.kind === 'manual' &&
+                          t.ticked &&
+                          choice('Set not due', () => onSave({ ticked: null }, close), 'plain')}
+                  </div>
+                  {!t.reached && !t.billed && (
+                    <p className="mt-2.5 text-[13px] text-muted-foreground">
+                      Not due yet. Invoice early only if the contract allows.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm font-semibold">
+                    {mode === 'billing' ? 'Mark invoiced' : mode === 'paid' ? 'Mark paid' : 'Reason for hold'}
+                  </p>
+                  {mode === 'issue' ? (
+                    <div>
+                      <Textarea
+                        autoFocus
+                        rows={3}
+                        value={note}
+                        aria-invalid={noteError}
+                        placeholder="e.g. Client wants a revised progress report"
+                        onChange={(e) => {
+                          setNote(e.target.value);
+                          if (e.target.value.trim()) setNoteError(false);
+                        }}
+                        className="text-base md:text-sm"
+                      />
+                      {noteError && <p className="mt-1.5 text-sm text-bad">Write the reason first.</p>}
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,18rem)_12rem]">
+                      <Labelled label={mode === 'billing' ? 'Invoice amount' : 'Amount received'}>
+                        <div className="flex items-center rounded-lg border bg-card">
+                          <MoneyInput
+                            defaultValue={amount}
+                            resetKey={mode}
+                            autoFocus
+                            onValueChange={setAmount}
+                            className={inBox}
+                          />
+                        </div>
+                      </Labelled>
+                      <div className="min-w-0">
+                        <span className="mb-1.5 block text-[13px] font-medium text-muted-foreground">
+                          {mode === 'billing' ? 'Invoice date' : 'Date received'}
+                        </span>
+                        <DateField value={date} onChange={(v) => setDate(v || today())} className={box} />
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2 sm:flex">
+                    <button
+                      type="button"
+                      onClick={() => setMode(null)}
+                      className="btn-cancel h-11 rounded-lg px-4 text-sm font-medium sm:order-2 sm:h-10"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={confirm}
+                      className="btn-primary flex h-11 items-center justify-center gap-1.5 rounded-lg px-5 text-sm font-semibold sm:order-1 sm:h-10"
+                    >
+                      <Check className="size-4" aria-hidden />
+                      {pending ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** A percent box that can be emptied while typing; an empty box counts as 0. */
+function PercentBox({
+  value,
+  onValue,
+  className,
+}: {
+  value: number;
+  onValue: (v: number) => void;
+  className?: string;
+}) {
+  const [text, setText] = useState(value ? String(value) : '');
+  // A figure set from outside (Fill what is left) replaces what is in the box.
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    if (Number(text.replace(',', '.') || 0) !== value) setText(value ? String(value) : '');
+  }
+  return (
+    <input
+      inputMode="decimal"
+      placeholder="0"
+      className={className}
+      value={text}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        const next = e.target.value;
+        if (!/^\d{0,3}([.,]\d{0,2})?$/.test(next)) return;
+        setText(next);
+        onValue(Number(next.replace(',', '.') || 0));
+      }}
+    />
+  );
+}
+
+function Segmented<K extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { key: K; label: string }[];
+  value: K;
+  onChange: (k: K) => void;
+}) {
+  return (
+    <div className="grid w-full grid-cols-3 rounded-lg border bg-card p-1 sm:inline-grid sm:w-auto">
+      {options.map((o) => (
+        <button
+          key={o.key}
+          type="button"
+          aria-pressed={value === o.key}
+          onClick={() => onChange(o.key)}
+          className={cn(
+            'h-10 min-w-0 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap transition-colors duration-300 ease-ios sm:h-9 sm:px-4 sm:text-sm',
+            value === o.key ? 'bg-chart-1 text-white shadow-sm' : 'text-muted-foreground hover:bg-muted',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
+  );
+}
+
+function Labelled({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
+  return (
+    <label className={cn('block min-w-0', className)}>
+      <span className="mb-1.5 block text-[13px] font-medium text-muted-foreground">{label}</span>
+      {children}
+    </label>
   );
 }

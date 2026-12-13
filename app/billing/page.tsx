@@ -6,7 +6,7 @@ import { getActiveProjectId } from '@/lib/projects';
 import { billingAccessFor } from '@/lib/termins-access';
 import { billingViewOf } from '@/lib/termins-read';
 
-export const metadata = { title: 'Billing' };
+export const metadata = { title: 'Payment milestones' };
 
 export default function BillingPage() {
   return (
@@ -26,13 +26,13 @@ async function BillingBody() {
   if (!id) return <Message text="Open a project first, then its termins appear here." />;
 
   const level = await billingAccessFor(id);
-  if (level === 'none') return <Message text="You do not have access to Billing for this project." />;
+  if (level === 'none') return <Message text="You do not have access to Payment milestones for this project." />;
 
   const view = billingViewOf(id);
   if (!view) return <Message text="This project has no weekly progress yet, so there is nothing to bill against." />;
 
   return (
-    <div className="mx-auto max-w-5xl px-3 py-5 sm:p-6 lg:p-8">
+    <div className="px-3 py-5 sm:p-6 lg:p-8">
       <BillingScreen view={view} projectId={id} canEdit={level === 'edit'} />
     </div>
   );
