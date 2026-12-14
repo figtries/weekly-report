@@ -241,7 +241,7 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <PageHeader title="Payment milestones">
+      <PageHeader title="Payment Milestones">
         <span className="font-semibold text-foreground">{view.projectName}</span> · Week {view.currentWeek}
       </PageHeader>
 
