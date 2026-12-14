@@ -82,6 +82,7 @@ export default function SoftSheet({
   onExited,
   label,
   size = 'md',
+  side = false,
   className,
   children,
 }: {
@@ -92,6 +93,8 @@ export default function SoftSheet({
   onExited?: () => void;
   label?: string;
   size?: keyof typeof WIDTH;
+  /** From `sm`, a full-height panel on the right (Document Control's sheet) instead of a centred card. */
+  side?: boolean;
   /** The scrolling body: padding and layout. */
   className?: string;
   children: React.ReactNode;
@@ -158,7 +161,8 @@ export default function SoftSheet({
     // Closing, it stops taking presses: a tap mid-slide reaches the page.
     <div
       className={cn(
-        'fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6',
+        'fixed inset-0 z-50 flex items-end justify-center',
+        side ? 'sm:items-stretch sm:justify-end' : 'sm:items-center sm:p-6',
         closing && 'pointer-events-none'
       )}
     >
@@ -170,7 +174,11 @@ export default function SoftSheet({
       {/* The slide lives on this wrapper and the flick on the card inside, so
           the two never write the same transform. */}
       <div
-        className={cn('relative flex w-full flex-col', WIDTH[size], closing ? 'animate-sheet-fall' : 'animate-sheet-rise')}
+        className={cn(
+          'relative flex w-full flex-col',
+          side ? 'sm:h-full sm:w-[27rem]' : WIDTH[size],
+          side ? (closing ? 'animate-sheet-out' : 'animate-sheet-in') : closing ? 'animate-sheet-fall' : 'animate-sheet-rise'
+        )}
         style={layer}
         onAnimationEnd={(e) => {
           if (closing && e.target === e.currentTarget) finish();
@@ -182,7 +190,10 @@ export default function SoftSheet({
           aria-modal="true"
           aria-label={label}
           tabIndex={-1}
-          className="flex max-h-[calc(88dvh/var(--z))] w-full flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl outline-none sm:rounded-2xl sm:border"
+          className={cn(
+            'flex max-h-[calc(88dvh/var(--z))] w-full flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl outline-none',
+            side ? 'sm:h-full sm:max-h-none sm:rounded-none sm:rounded-l-3xl' : 'sm:rounded-2xl sm:border'
+          )}
         >
           {/* The grab handle: the affordance for the flick, phone only. */}
           <div

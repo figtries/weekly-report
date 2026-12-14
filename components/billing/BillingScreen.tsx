@@ -2,14 +2,13 @@
 
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { m } from 'framer-motion';
-import { Check, ChevronDown, ListTree, Pencil, Plus, Receipt, Trash2, TriangleAlert } from 'lucide-react';
+import { Check, ChevronRight, ListTree, Pause, Pencil, Plus, Receipt, Trash2, TriangleAlert, X } from 'lucide-react';
 
 import { Reveal } from '@/components/motion/Reveal';
-import { pressMotion } from '@/components/motion/Press';
 import PageHeader from '@/components/layout/PageHeader';
 import DateField from '@/components/ui/DateField';
 import MoneyInput from '@/components/ui/MoneyInput';
+import SoftSheet from '@/components/ui/SoftSheet';
 import NativeSelect from '@/components/ui/NativeSelect';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -91,13 +90,13 @@ const FLOW = [
 
 type Stage = 'paid' | 'billed' | 'billable' | 'held' | 'waiting';
 
-/** Every pill one fixed size; the colour carries the state, the words stay. */
-const STAGE: Record<Stage, { label: string; chip: string; bar: string }> = {
-  paid: { label: 'Paid', chip: 'bg-ok-soft text-ok', bar: 'bg-chart-3' },
-  billed: { label: 'Invoiced', chip: 'bg-chart-1/10 text-chart-1', bar: 'bg-chart-3' },
-  billable: { label: 'Due', chip: 'bg-chart-4/15 text-amber-700 dark:text-amber-400', bar: 'bg-chart-3' },
-  held: { label: 'Pending weights', chip: 'bg-muted text-muted-foreground', bar: 'bg-chart-5' },
-  waiting: { label: 'Not due yet', chip: 'bg-muted text-muted-foreground', bar: 'bg-chart-1' },
+/** Three steps, Due, Invoiced, Paid: `step` is how many are filled, the colour carries the state. */
+const STAGE: Record<Stage, { label: string; text: string; seg: string; step: number; bar: string }> = {
+  paid: { label: 'Paid', text: 'text-ok', seg: 'bg-ok', step: 3, bar: 'bg-chart-3' },
+  billed: { label: 'Invoiced', text: 'text-chart-1', seg: 'bg-chart-1', step: 2, bar: 'bg-chart-3' },
+  billable: { label: 'Due', text: 'text-amber-700 dark:text-amber-400', seg: 'bg-chart-4', step: 1, bar: 'bg-chart-3' },
+  held: { label: 'Pending weights', text: 'text-muted-foreground', seg: 'bg-muted', step: 0, bar: 'bg-chart-5' },
+  waiting: { label: 'Not due yet', text: 'text-muted-foreground', seg: 'bg-muted', step: 0, bar: 'bg-chart-1' },
 };
 
 function stageOf(t: TerminRead): Stage {
@@ -324,7 +323,7 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
                   type="button"
                   onClick={startEditing}
                   aria-label="Edit milestones"
-                  className={cn(outlineBtn, 'shrink-0')}
+                  className="btn-primary inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-4 text-sm font-semibold sm:h-10"
                 >
                   <Pencil className="size-4" aria-hidden />
                   <span className="hidden sm:inline">Edit milestones</span>
@@ -631,9 +630,14 @@ function Step({ title, hint, children }: { title: string; hint?: string; childre
   );
 }
 
-type Mode = 'billing' | 'paid' | 'issue';
+type Mode = 'step' | 'issue';
 
-/** One milestone as the app reads it, with its status and the editor that moves it. */
+/**
+ * One milestone as the app reads it. Its status is three steps, Due, Invoiced, Paid,
+ * filled as far as it got (look B, 14 Dec 2026); pressing it opens a panel with the
+ * steps as a timeline and the next one's form already open. On hold is a red strip
+ * across the top of the row, never a second pill.
+ */
 function TerminRow({
   t,
   n,
@@ -654,7 +658,7 @@ function TerminRow({
   onSave: (p: Partial<Termin>, after?: () => void) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [mode, setMode] = useState<Mode>('step');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today());
   const [note, setNote] = useState('');
@@ -665,53 +669,67 @@ function TerminRow({
   const target = t.condition.kind === 'scopeDone' ? 100 : (t.condition.threshold ?? 100);
   const now = t.reached ? target : (t.nowValue ?? 0);
   const fill = target > 0 ? Math.min(100, (now / target) * 100) : 100;
+  const due = t.reached || !!t.billed;
+  const name = t.name || `Milestone ${n}`;
 
-  function start(next: Mode) {
-    setMode(next);
+  function openSheet() {
+    setMode('step');
     setDate(today());
+    setAmount(String(Math.round(t.billed?.amount ?? t.amount)));
+    setNote('');
     setNoteError(false);
-    if (next === 'billing') setAmount(String(Math.round(t.amount)));
-    if (next === 'paid') setAmount(String(Math.round(t.billed?.amount ?? t.amount)));
-    if (next === 'issue') setNote('');
+    setOpen(true);
   }
-  const close = () => {
-    setOpen(false);
-    setMode(null);
-  };
+  const close = () => setOpen(false);
 
-  function confirm() {
-    if (mode === 'issue') {
-      if (!note.trim()) {
-        setNoteError(true);
-        return;
-      }
-      onSave({ issue: { note: note.trim(), date } }, close);
+  function saveStep() {
+    const value = Number(amount || 0);
+    if (t.billed) onSave({ paid: { amount: value, date } }, close);
+    else onSave({ billed: { amount: value, date } }, close);
+  }
+  function saveHold() {
+    if (!note.trim()) {
+      setNoteError(true);
       return;
     }
-    const value = Number(amount || 0);
-    if (mode === 'billing') onSave({ billed: { amount: value, date } }, close);
-    if (mode === 'paid') onSave({ paid: { amount: value, date } }, close);
+    onSave({ issue: { note: note.trim(), date: today() } }, close);
   }
 
-  const choice = (label: string, onClick: () => void, tone: 'blue' | 'red' | 'plain' = 'blue') => (
-    <m.button
-      type="button"
-      {...pressMotion}
-      disabled={pending}
-      onClick={onClick}
-      className={cn(
-        outlineBtn,
-        'w-full sm:w-auto',
-        tone === 'red' && 'border-bad/40 text-bad hover:bg-bad-soft',
-        tone === 'plain' && 'border-border text-foreground hover:bg-muted',
-      )}
-    >
-      {label}
-    </m.button>
+  const dueSub = t.reached
+    ? t.condition.kind === 'manual'
+      ? t.ticked
+        ? `Set due ${fmtDate(t.ticked)}`
+        : undefined
+      : `Since week ${t.reachedWeek ?? currentWeek}`
+    : progress
+      ? `Now ${(t.nowValue ?? 0).toFixed(2)}% of ${target}%`
+      : 'Not due yet';
+
+  const tracker = (
+    <>
+      <span className="flex items-center justify-between gap-2">
+        <span className={cn('text-[13px] font-semibold', t.issue ? 'text-bad' : stage.text)}>
+          {t.issue ? 'On hold' : stage.label}
+        </span>
+        <span className="flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
+          {stage.step} of 3
+          {canEdit && <ChevronRight className="size-4" aria-hidden />}
+        </span>
+      </span>
+      <span className="mt-2 grid grid-cols-3 gap-1">
+        {[1, 2, 3].map((i) => (
+          <span
+            key={i}
+            className={cn('h-1.5 rounded-full', i <= stage.step ? (t.issue ? 'bg-bad' : stage.seg) : 'bg-muted')}
+          />
+        ))}
+      </span>
+    </>
   );
 
   return (
     <li className="px-4 py-4 sm:px-6">
+      {t.issue && <HoldStrip date={t.issue.date} note={t.issue.note} className="mb-3 sm:ml-[3.25rem]" />}
       <div className="flex gap-3 sm:gap-4">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-sm font-semibold tabular-nums text-chart-1">
           {n}
@@ -720,11 +738,11 @@ function TerminRow({
         <div className="min-w-0 flex-1">
           {/* The amount sits on the card's right edge in every row, so the column reads down. */}
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <p className="min-w-0 text-[15px] font-semibold">{t.name || `Milestone ${n}`}</p>
+            <p className="min-w-0 text-[15px] font-semibold">{name}</p>
             <p className="text-base font-semibold tabular-nums sm:text-lg">{money(t.amount)}</p>
           </div>
 
-          <div className="mt-1 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6">
+          <div className="mt-1 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:gap-6">
             <div className="min-w-0">
               <p className="text-sm text-muted-foreground">{conditionText}</p>
 
@@ -762,143 +780,300 @@ function TerminRow({
               {t.billed && !t.reached && (
                 <p className="mt-1 text-[13px] text-amber-700 dark:text-amber-400">Invoiced before due.</p>
               )}
-              {t.issue && (
-                <p className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">
-                  <span className="font-semibold">On hold since {fmtDate(t.issue.date)}:</span> {t.issue.note}
-                </p>
-              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-              {canEdit ? (
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-label={`Status: ${stage.label}. Update`}
-                  onClick={() => (open ? close() : setOpen(true))}
-                  className={cn(
-                    'inline-flex h-11 w-44 items-center justify-between gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold transition-opacity hover:opacity-80 sm:h-10',
-                    stage.chip,
-                  )}
-                >
-                  {stage.label}
-                  <ChevronDown
-                    className={cn('size-4 transition-transform duration-300 ease-ios', open && 'rotate-180')}
-                  />
-                </button>
-              ) : (
-                <span
-                  className={cn(
-                    'inline-flex h-10 w-44 items-center justify-center rounded-lg text-[13px] font-semibold',
-                    stage.chip,
-                  )}
-                >
-                  {stage.label}
-                </span>
-              )}
-              {t.issue && (
-                <span className="inline-flex h-8 w-44 items-center justify-center rounded-lg bg-bad-soft text-[13px] font-semibold text-bad">
-                  On hold
-                </span>
-              )}
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={openSheet}
+                aria-label={`Status: ${t.issue ? 'On hold' : stage.label}, step ${stage.step} of 3. Update`}
+                className={cn(
+                  'block w-full rounded-xl border bg-card p-3 text-left shadow-sm transition-colors duration-300 ease-ios hover:bg-muted/40 sm:w-48',
+                  t.issue && 'border-bad/40',
+                )}
+              >
+                {tracker}
+              </button>
+            ) : (
+              <div className={cn('w-full rounded-xl border bg-card p-3 sm:w-48', t.issue && 'border-bad/40')}>
+                {tracker}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {canEdit && (
+        <SoftSheet open={open} onClose={close} side label={`Update ${name}`} className="flex flex-col px-0 pb-0 sm:pt-0">
+          <div className="flex items-start gap-3 px-5 pb-3 pt-1 sm:pt-5">
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium text-muted-foreground">Milestone {n}</p>
+              <p className="mt-0.5 text-lg font-semibold">{name}</p>
+              <p className="text-[15px] font-semibold tabular-nums text-muted-foreground">{money(t.amount)}</p>
             </div>
+            <button
+              type="button"
+              onClick={close}
+              aria-label="Close"
+              className="flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-muted"
+            >
+              <X className="size-5" aria-hidden />
+            </button>
           </div>
 
-          {open && canEdit && (
-            <div className="animate-fade-in-up mt-3 rounded-lg border bg-muted/30 p-3 sm:p-4">
-              {mode === null ? (
-                <>
-                  <p className="mb-2.5 text-sm font-semibold">Update status</p>
-                  <div className="grid gap-2 sm:flex sm:flex-wrap">
-                    {t.condition.kind === 'manual' &&
-                      !t.ticked &&
-                      choice('Set due', () => onSave({ ticked: today() }, close))}
-                    {!t.billed && choice('Mark invoiced', () => start('billing'))}
-                    {t.billed && !t.paid && choice('Mark paid', () => start('paid'))}
-                    {t.issue
-                      ? choice('Release hold', () => onSave({ issue: null }, close), 'plain')
-                      : choice('Put on hold', () => start('issue'), 'red')}
-                    {t.paid
-                      ? choice('Undo payment', () => onSave({ paid: null }, close), 'plain')
-                      : t.billed
-                        ? choice('Undo invoice', () => onSave({ billed: null }, close), 'plain')
-                        : t.condition.kind === 'manual' &&
-                          t.ticked &&
-                          choice('Set not due', () => onSave({ ticked: null }, close), 'plain')}
-                  </div>
-                  {!t.reached && !t.billed && (
-                    <p className="mt-2.5 text-[13px] text-muted-foreground">
-                      Not due yet. Invoice early only if the contract allows.
-                    </p>
-                  )}
-                </>
-              ) : (
-                <div className="space-y-3">
-                  <p className="text-sm font-semibold">
-                    {mode === 'billing' ? 'Mark invoiced' : mode === 'paid' ? 'Mark paid' : 'Reason for hold'}
-                  </p>
-                  {mode === 'issue' ? (
-                    <div>
-                      <Textarea
-                        autoFocus
-                        rows={3}
-                        value={note}
-                        aria-invalid={noteError}
-                        placeholder="e.g. Client wants a revised progress report"
-                        onChange={(e) => {
-                          setNote(e.target.value);
-                          if (e.target.value.trim()) setNoteError(false);
-                        }}
-                        className="text-base md:text-sm"
-                      />
-                      {noteError && <p className="mt-1.5 text-sm text-bad">Write the reason first.</p>}
-                    </div>
-                  ) : (
-                    <div className="grid gap-3 sm:grid-cols-[minmax(0,18rem)_12rem]">
-                      <Labelled label={mode === 'billing' ? 'Invoice amount' : 'Amount received'}>
-                        <div className="flex items-center rounded-lg border bg-card">
-                          <MoneyInput
-                            defaultValue={amount}
-                            resetKey={mode}
-                            autoFocus
-                            onValueChange={setAmount}
-                            className={inBox}
-                          />
-                        </div>
-                      </Labelled>
-                      <div className="min-w-0">
-                        <span className="mb-1.5 block text-[13px] font-medium text-muted-foreground">
-                          {mode === 'billing' ? 'Invoice date' : 'Date received'}
-                        </span>
-                        <DateField value={date} onChange={(v) => setDate(v || today())} className={box} />
-                      </div>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-2 gap-2 sm:flex">
-                    <button
-                      type="button"
-                      onClick={() => setMode(null)}
-                      className="btn-cancel h-11 rounded-lg px-4 text-sm font-medium sm:order-2 sm:h-10"
-                    >
-                      Back
-                    </button>
+          {t.issue && <HoldStrip date={t.issue.date} note={t.issue.note} className="mx-5 mb-3" />}
+
+          {mode === 'issue' ? (
+            <div className="space-y-3 px-5 pb-5">
+              <p className="text-[15px] font-semibold">Reason for hold</p>
+              <div>
+                <Textarea
+                  autoFocus
+                  rows={3}
+                  value={note}
+                  aria-invalid={noteError}
+                  placeholder="e.g. Client wants a revised progress report"
+                  onChange={(e) => {
+                    setNote(e.target.value);
+                    if (e.target.value.trim()) setNoteError(false);
+                  }}
+                  className="text-base md:text-sm"
+                />
+                {noteError && <p className="mt-1.5 text-sm text-bad">Write the reason first.</p>}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setMode('step')} className="btn-cancel h-11 rounded-lg text-sm">
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={saveHold}
+                  className="h-11 rounded-lg bg-bad text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {pending ? 'Saving…' : 'Put on hold'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <ol className="px-5 pb-2">
+                <TimelineStep state={due ? 'done' : 'current'} title="Due" sub={dueSub}>
+                  {!due && t.condition.kind === 'manual' && (
                     <button
                       type="button"
                       disabled={pending}
-                      onClick={confirm}
-                      className="btn-primary flex h-11 items-center justify-center gap-1.5 rounded-lg px-5 text-sm font-semibold sm:order-1 sm:h-10"
+                      onClick={() => onSave({ ticked: today() }, close)}
+                      className="btn-primary mt-3 flex h-11 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold"
                     >
                       <Check className="size-4" aria-hidden />
-                      {pending ? 'Saving…' : 'Save'}
+                      Set due
                     </button>
-                  </div>
-                </div>
-              )}
-            </div>
+                  )}
+                  {!due && t.condition.kind !== 'manual' && (
+                    <p className="mt-1 text-[13px] text-muted-foreground">Invoice early only if the contract allows.</p>
+                  )}
+                </TimelineStep>
+                <TimelineStep
+                  state={t.billed ? 'done' : due ? 'current' : 'next'}
+                  title="Invoiced"
+                  sub={t.billed ? `${money(t.billed.amount)} · ${fmtDate(t.billed.date)}` : undefined}
+                >
+                  {!t.billed && (due || t.condition.kind !== 'manual') && (
+                    <StepForm
+                      label="Invoice amount"
+                      dateLabel="Invoice date"
+                      action="Mark invoiced"
+                      primary={due}
+                      amount={amount}
+                      setAmount={setAmount}
+                      date={date}
+                      setDate={setDate}
+                      pending={pending}
+                      onSave={saveStep}
+                    />
+                  )}
+                </TimelineStep>
+                <TimelineStep
+                  last
+                  state={t.paid ? 'done' : t.billed ? 'current' : 'next'}
+                  title="Paid"
+                  sub={t.paid ? `${money(t.paid.amount)} · ${fmtDate(t.paid.date)}` : undefined}
+                >
+                  {t.billed && !t.paid && (
+                    <StepForm
+                      label="Amount received"
+                      dateLabel="Date received"
+                      action="Mark paid"
+                      primary
+                      amount={amount}
+                      setAmount={setAmount}
+                      date={date}
+                      setDate={setDate}
+                      pending={pending}
+                      onSave={saveStep}
+                    />
+                  )}
+                </TimelineStep>
+              </ol>
+
+              <div className="mt-auto grid grid-cols-2 gap-2 border-t p-5">
+                {t.paid ? (
+                  <SheetPress disabled={pending} onClick={() => onSave({ paid: null }, close)}>
+                    Undo payment
+                  </SheetPress>
+                ) : t.billed ? (
+                  <SheetPress disabled={pending} onClick={() => onSave({ billed: null }, close)}>
+                    Undo invoice
+                  </SheetPress>
+                ) : t.condition.kind === 'manual' && t.ticked ? (
+                  <SheetPress disabled={pending} onClick={() => onSave({ ticked: null }, close)}>
+                    Set not due
+                  </SheetPress>
+                ) : (
+                  <span />
+                )}
+                {t.issue ? (
+                  <SheetPress red disabled={pending} onClick={() => onSave({ issue: null }, close)}>
+                    Release hold
+                  </SheetPress>
+                ) : (
+                  <SheetPress red onClick={() => setMode('issue')}>
+                    Put on hold
+                  </SheetPress>
+                )}
+              </div>
+            </>
           )}
-        </div>
+        </SoftSheet>
+      )}
+    </li>
+  );
+}
+
+function SheetPress({
+  red,
+  disabled,
+  onClick,
+  children,
+}: {
+  red?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'h-11 rounded-lg text-sm disabled:opacity-50',
+        red ? 'border border-bad/40 font-semibold text-bad hover:bg-bad-soft' : 'btn-cancel',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** On hold: one solid red strip with the date and the reason, the loudest thing on the row. */
+function HoldStrip({ date, note, className }: { date: string; note: string; className?: string }) {
+  return (
+    <div
+      className={cn('flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-bad px-3 py-2 text-sm text-white', className)}
+    >
+      <Pause className="size-4 shrink-0 fill-current" aria-hidden />
+      <span className="font-semibold">On hold since {fmtDate(date)}</span>
+      <span className="text-white/90">{note}</span>
+    </div>
+  );
+}
+
+function TimelineStep({
+  state,
+  last,
+  title,
+  sub,
+  children,
+}: {
+  state: 'done' | 'current' | 'next';
+  last?: boolean;
+  title: string;
+  sub?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <li className="relative flex gap-3 pb-4">
+      {!last && <span className="absolute top-8 bottom-0 left-[13px] w-0.5 bg-chart-1/30" aria-hidden />}
+      <span
+        className={cn(
+          'flex size-7 shrink-0 items-center justify-center rounded-full',
+          state === 'done' && 'bg-chart-1 text-white',
+          state === 'current' && 'border-2 border-chart-1 bg-card',
+          state === 'next' && 'border-2 border-border bg-card',
+        )}
+      >
+        {state === 'done' && <Check className="size-4" aria-hidden />}
+        {state === 'current' && <span className="size-2.5 rounded-full bg-chart-1" />}
+      </span>
+      <div className="min-w-0 flex-1 pt-0.5">
+        <p className={cn('text-[15px] font-semibold', state === 'next' && 'text-muted-foreground')}>{title}</p>
+        {sub && <p className="text-[13px] tabular-nums text-muted-foreground">{sub}</p>}
+        {children}
       </div>
     </li>
+  );
+}
+
+/** The next step's amount and date, already open in the panel. */
+function StepForm({
+  label,
+  dateLabel,
+  action,
+  primary,
+  amount,
+  setAmount,
+  date,
+  setDate,
+  pending,
+  onSave,
+}: {
+  label: string;
+  dateLabel: string;
+  action: string;
+  primary: boolean;
+  amount: string;
+  setAmount: (v: string) => void;
+  date: string;
+  setDate: (v: string) => void;
+  pending: boolean;
+  onSave: () => void;
+}) {
+  return (
+    <div className="mt-3 space-y-3">
+      <Labelled label={label}>
+        <div className="flex items-center rounded-lg border bg-card">
+          <MoneyInput defaultValue={amount} resetKey={action} onValueChange={setAmount} className={inBox} />
+        </div>
+      </Labelled>
+      <div className="min-w-0">
+        <span className="mb-1.5 block text-[13px] font-medium text-muted-foreground">{dateLabel}</span>
+        <DateField value={date} onChange={(v) => setDate(v || today())} className={box} />
+      </div>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={onSave}
+        className={cn(
+          'flex h-11 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold',
+          primary ? 'btn-primary' : 'btn-cancel',
+        )}
+      >
+        <Check className="size-4" aria-hidden />
+        {pending ? 'Saving…' : action}
+      </button>
+    </div>
   );
 }
 
