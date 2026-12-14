@@ -6,7 +6,7 @@ import { getActiveProjectId } from '@/lib/projects';
 import { billingAccessFor } from '@/lib/termins-access';
 import { billingViewOf } from '@/lib/termins-read';
 
-export const metadata = { title: 'Payment milestones' };
+export const metadata = { title: 'Payment Milestones' };
 
 export default function BillingPage() {
   return (

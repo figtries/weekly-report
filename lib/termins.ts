@@ -194,7 +194,7 @@ export function readTermins(
  */
 export function shapeProblemOf(list: Termin[]): string | null {
   for (const t of list) {
-    if (!t.name.trim()) return 'Every payment milestone needs a name';
+    if (!t.name.trim()) return 'Every Payment Milestone needs a name';
     const scoped = t.condition.kind === 'scope' || t.condition.kind === 'scopeDone' || t.valueKind === 'budget';
     if (scoped && t.scope.length === 0) return `${t.name}: choose the work it covers`;
     if (t.valueKind !== 'budget') {

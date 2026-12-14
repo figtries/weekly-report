@@ -337,7 +337,7 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
                 <span className="flex size-12 items-center justify-center rounded-full bg-chart-1/10 text-chart-1">
                   <Receipt className="size-6" aria-hidden />
                 </span>
-                <p className="mt-3 text-[15px] font-semibold">No payment milestones yet</p>
+                <p className="mt-3 text-[15px] font-semibold">No Payment Milestones yet</p>
                 <p className="mt-1 max-w-sm text-sm text-muted-foreground">
                   Set each one up: the work it covers, its value and when it falls due.
                 </p>

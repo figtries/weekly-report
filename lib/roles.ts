@@ -26,7 +26,7 @@ export const AREAS: { key: AreaKey; label: string; edit: string }[] = [
   { key: 'weekly', label: 'Weekly Reports', edit: 'Approve and export the week' },
   { key: 'daily', label: 'Daily Reports', edit: 'Write the daily report' },
   { key: 'dokumen', label: 'Document Control', edit: 'Update the document register' },
-  { key: 'billing', label: 'Payment Milestones', edit: 'Set up payment milestones and record payments' },
+  { key: 'billing', label: 'Payment Milestones', edit: 'Set up Payment Milestones and record payments' },
   { key: 'projects', label: 'Projects', edit: 'Create projects and plan them' },
   { key: 'roles', label: 'Roles', edit: 'Give people their access' },
 ];

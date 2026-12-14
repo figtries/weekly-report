@@ -32,7 +32,7 @@ function cleanOf(t: Termin, nodes: Set<string>): Termin {
   const c = t.condition as Condition;
   if (!['project', 'scope', 'scopeDone', 'manual'].includes(c?.kind)) throw new Error('Unknown condition');
   const scope = (Array.isArray(t.scope) ? t.scope : []).map(String);
-  if (scope.some((id) => !nodes.has(id))) throw new Error('A row picked for this payment milestone is no longer in the plan');
+  if (scope.some((id) => !nodes.has(id))) throw new Error('A row picked for this Payment Milestone is no longer in the plan');
   if (!['budget', 'percent', 'amount'].includes(t.valueKind)) throw new Error('Unknown value kind');
   return {
     id: String(t.id),

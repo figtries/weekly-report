@@ -87,7 +87,7 @@ assert.equal(gapMessageOf([base({ value: 70 })], CONTRACT, noBudget), 'Short by 
 assert.equal(gapMessageOf([base({ value: 120 })], CONTRACT, noBudget), 'Over by 20% of the contract');
 
 // Shape: names and percentages are checked before anything is stored.
-assert.equal(shapeProblemOf([base({ name: '  ' })]), 'Every payment milestone needs a name');
+assert.equal(shapeProblemOf([base({ name: '  ' })]), 'Every Payment Milestone needs a name');
 assert.equal(shapeProblemOf([base({ valueKind: 'percent', value: 150 })]), 'T: a percent cannot pass 100');
 assert.equal(shapeProblemOf([base({ value: 70 })]), null); // short of 100 is still storable
 
