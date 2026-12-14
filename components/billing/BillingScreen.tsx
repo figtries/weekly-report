@@ -311,7 +311,7 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
           <Card className="gap-0 py-0">
             <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6">
               <div className="min-w-0">
-                <h2 className={TYPE.cardTitle}>Milestones</h2>
+                <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">Milestones</h2>
                 {terms.length > 0 && (
                   <p className={cn('mt-0.5 text-[13px] font-medium', coverText[storedCover.tone])}>
                     {storedCover.text}
@@ -711,19 +711,19 @@ function TerminRow({
   const tracker = (
     <>
       <span className="flex items-center justify-between gap-2">
-        <span className={cn('text-[13px] font-semibold', t.issue ? 'text-bad' : stage.text)}>
+        <span className={cn('text-base font-semibold', t.issue ? 'text-bad' : stage.text)}>
           {t.issue ? 'On hold' : stage.label}
         </span>
-        <span className="flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
+        <span className="flex items-center gap-0.5 text-sm tabular-nums text-muted-foreground">
           {stage.step} of 3
           {canEdit && <ChevronRight className="size-4" aria-hidden />}
         </span>
       </span>
-      <span className="mt-2 grid grid-cols-3 gap-1">
+      <span className="mt-2.5 grid grid-cols-3 gap-1.5">
         {[1, 2, 3].map((i) => (
           <span
             key={i}
-            className={cn('h-1.5 rounded-full', i <= stage.step ? (t.issue ? 'bg-bad' : stage.seg) : 'bg-muted')}
+            className={cn('h-2 rounded-full', i <= stage.step ? (t.issue ? 'bg-bad' : stage.seg) : 'bg-muted')}
           />
         ))}
       </span>
@@ -731,23 +731,23 @@ function TerminRow({
   );
 
   return (
-    <li className="px-4 py-4 sm:px-6">
-      {t.issue && <HoldStrip date={t.issue.date} note={t.issue.note} className="mb-3 sm:ml-[3.25rem]" />}
+    <li className="px-4 py-5 sm:px-6 sm:py-6">
+      {t.issue && <HoldStrip date={t.issue.date} note={t.issue.note} className="mb-3 sm:ml-[3.5rem]" />}
       <div className="flex gap-3 sm:gap-4">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-sm font-semibold tabular-nums text-chart-1">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-base font-semibold tabular-nums text-chart-1">
           {n}
         </span>
 
         <div className="min-w-0 flex-1">
           {/* The amount sits on the card's right edge in every row, so the column reads down. */}
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <p className="min-w-0 text-[15px] font-semibold">{name}</p>
-            <p className="text-base font-semibold tabular-nums sm:text-lg">{money(t.amount)}</p>
+            <p className="min-w-0 text-lg font-semibold sm:text-xl">{name}</p>
+            <p className="text-xl font-semibold tabular-nums sm:text-2xl">{money(t.amount)}</p>
           </div>
 
-          <div className="mt-1 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:gap-6">
+          <div className="mt-2 grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:gap-8">
             <div className="min-w-0">
-              <p className="text-sm text-muted-foreground">{conditionText}</p>
+              <p className="text-base text-muted-foreground">{conditionText}</p>
 
               {progress && (
                 <div className="mt-2.5 flex items-center gap-3">
@@ -757,7 +757,7 @@ function TerminRow({
                       style={{ width: `${fill}%` }}
                     />
                   </div>
-                  <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+                  <span className="shrink-0 text-sm font-medium tabular-nums text-muted-foreground">
                     {t.reached
                       ? `Due since week ${t.reachedWeek ?? currentWeek}`
                       : `Now ${(t.nowValue ?? 0).toFixed(2)}% of ${target}%`}
@@ -766,7 +766,7 @@ function TerminRow({
               )}
 
               {(t.ticked || t.billed || t.paid) && (
-                <p className="mt-2 text-[13px] tabular-nums text-muted-foreground">
+                <p className="mt-2 text-sm tabular-nums text-muted-foreground sm:text-base">
                   {[
                     t.condition.kind === 'manual' && t.ticked && `Set due ${fmtDate(t.ticked)}`,
                     t.billed && `Invoiced ${money(t.billed.amount)} on ${fmtDate(t.billed.date)}`,
@@ -793,14 +793,14 @@ function TerminRow({
                 onClick={openSheet}
                 aria-label={`Status: ${t.issue ? 'On hold' : stage.label}, step ${stage.step} of 3. Update`}
                 className={cn(
-                  'block w-full rounded-xl border bg-card p-3 text-left shadow-sm transition-colors duration-300 ease-ios hover:bg-muted/40 sm:w-48',
+                  'block w-full rounded-xl border bg-card p-4 text-left shadow-sm transition-colors duration-300 ease-ios hover:bg-muted/40 sm:w-64',
                   t.issue && 'border-bad/40',
                 )}
               >
                 {tracker}
               </button>
             ) : (
-              <div className={cn('w-full rounded-xl border bg-card p-3 sm:w-48', t.issue && 'border-bad/40')}>
+              <div className={cn('w-full rounded-xl border bg-card p-4 sm:w-64', t.issue && 'border-bad/40')}>
                 {tracker}
               </div>
             )}
