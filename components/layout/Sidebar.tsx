@@ -543,7 +543,7 @@ function DrawerOverlay({
         )}
         style={open ? layer : undefined}
       >
-        <div className="flex h-full flex-col overflow-y-auto">
+        <div className="scrollbar-none flex h-full flex-col overflow-y-auto">
           {/* No close button: tapping the dimmed backdrop closes the
               drawer, and so does following any link in it. */}
           <div className="flex h-16 shrink-0 items-center px-6">
@@ -641,7 +641,7 @@ export default function Sidebar({
       {/* Desktop: full sidebar. 256px (w-64), up from 224px, so the project
           card at its foot can print a contract title whole in a few lines. */}
       <aside data-app-chrome className="relative hidden h-full w-64 flex-shrink-0 border-r bg-card lg:block print:hidden">
-        <div className="flex h-full flex-col overflow-y-auto">
+        <div className="scrollbar-none flex h-full flex-col overflow-y-auto">
           <div className="flex h-16 shrink-0 items-center justify-between pl-6 pr-3">
             <Brand />
             <FitButton on={false} className="h-9 w-9 border-0 bg-transparent text-muted-foreground hover:text-foreground" />
