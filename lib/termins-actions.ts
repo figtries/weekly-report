@@ -12,11 +12,12 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function payment(p: unknown): Payment | null {
   if (!p || typeof p !== 'object') return null;
-  const { amount, date } = p as Payment;
+  const { amount, date, note } = p as Payment;
   if (!Number.isFinite(amount) || amount < 0 || typeof date !== 'string' || !DATE.test(date)) {
     throw new Error('A payment needs an amount of 0 or more and a date');
   }
-  return { amount, date };
+  const text = typeof note === 'string' ? note.trim().slice(0, 300) : '';
+  return text ? { amount, date, note: text } : { amount, date };
 }
 
 function issue(p: unknown): Issue | null {

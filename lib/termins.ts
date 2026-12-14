@@ -25,6 +25,8 @@ export interface Condition {
 export interface Payment {
   amount: number;
   date: string;
+  /** What a person wrote with it (an invoice number, who it went to). Optional. */
+  note?: string;
 }
 
 export interface Issue {

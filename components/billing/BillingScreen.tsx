@@ -662,6 +662,7 @@ function TerminRow({
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today());
   const [note, setNote] = useState('');
+  const [payNote, setPayNote] = useState('');
   const [noteError, setNoteError] = useState(false);
 
   const stage = STAGE[stageOf(t)];
@@ -677,6 +678,7 @@ function TerminRow({
     setDate(today());
     setAmount(String(Math.round(t.billed?.amount ?? t.amount)));
     setNote('');
+    setPayNote('');
     setNoteError(false);
     setOpen(true);
   }
@@ -684,8 +686,9 @@ function TerminRow({
 
   function saveStep() {
     const value = Number(amount || 0);
-    if (t.billed) onSave({ paid: { amount: value, date } }, close);
-    else onSave({ billed: { amount: value, date } }, close);
+    const pay = { amount: value, date, note: payNote.trim() || undefined };
+    if (t.billed) onSave({ paid: pay }, close);
+    else onSave({ billed: pay }, close);
   }
   function saveHold() {
     if (!note.trim()) {
@@ -777,6 +780,8 @@ function TerminRow({
                     .join(' · ')}
                 </p>
               )}
+              {t.billed?.note && <RowNote label="Invoice note" text={t.billed.note} />}
+              {t.paid?.note && <RowNote label="Payment note" text={t.paid.note} />}
               {t.billed && !t.reached && (
                 <p className="mt-1 text-[13px] text-amber-700 dark:text-amber-400">Invoiced before due.</p>
               )}
@@ -878,6 +883,7 @@ function TerminRow({
                   state={t.billed ? 'done' : due ? 'current' : 'next'}
                   title="Invoiced"
                   sub={t.billed ? `${money(t.billed.amount)} · ${fmtDate(t.billed.date)}` : undefined}
+                  note={t.billed?.note}
                 >
                   {!t.billed && (due || t.condition.kind !== 'manual') && (
                     <StepForm
@@ -889,6 +895,8 @@ function TerminRow({
                       setAmount={setAmount}
                       date={date}
                       setDate={setDate}
+                      note={payNote}
+                      setNote={setPayNote}
                       pending={pending}
                       onSave={saveStep}
                     />
@@ -899,6 +907,7 @@ function TerminRow({
                   state={t.paid ? 'done' : t.billed ? 'current' : 'next'}
                   title="Paid"
                   sub={t.paid ? `${money(t.paid.amount)} · ${fmtDate(t.paid.date)}` : undefined}
+                  note={t.paid?.note}
                 >
                   {t.billed && !t.paid && (
                     <StepForm
@@ -910,6 +919,8 @@ function TerminRow({
                       setAmount={setAmount}
                       date={date}
                       setDate={setDate}
+                      note={payNote}
+                      setNote={setPayNote}
                       pending={pending}
                       onSave={saveStep}
                     />
@@ -977,6 +988,15 @@ function SheetPress({
   );
 }
 
+/** A note written with an invoice or a payment, on the milestone card. */
+function RowNote({ label, text }: { label: string; text: string }) {
+  return (
+    <p className="mt-1 text-[13px] break-words text-foreground/80">
+      <span className="font-medium text-muted-foreground">{label}:</span> {text}
+    </p>
+  );
+}
+
 /** On hold: one solid red strip with the date and the reason, the loudest thing on the row. */
 function HoldStrip({ date, note, className }: { date: string; note: string; className?: string }) {
   return (
@@ -995,12 +1015,14 @@ function TimelineStep({
   last,
   title,
   sub,
+  note,
   children,
 }: {
   state: 'done' | 'current' | 'next';
   last?: boolean;
   title: string;
   sub?: string;
+  note?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -1020,6 +1042,9 @@ function TimelineStep({
       <div className="min-w-0 flex-1 pt-0.5">
         <p className={cn('text-[15px] font-semibold', state === 'next' && 'text-muted-foreground')}>{title}</p>
         {sub && <p className="text-[13px] tabular-nums text-muted-foreground">{sub}</p>}
+        {note && (
+          <p className="mt-1.5 rounded-md bg-muted/60 px-2.5 py-1.5 text-[13px] break-words text-foreground/80">{note}</p>
+        )}
         {children}
       </div>
     </li>
@@ -1036,6 +1061,8 @@ function StepForm({
   setAmount,
   date,
   setDate,
+  note,
+  setNote,
   pending,
   onSave,
 }: {
@@ -1047,6 +1074,8 @@ function StepForm({
   setAmount: (v: string) => void;
   date: string;
   setDate: (v: string) => void;
+  note: string;
+  setNote: (v: string) => void;
   pending: boolean;
   onSave: () => void;
 }) {
@@ -1061,6 +1090,16 @@ function StepForm({
         <span className="mb-1.5 block text-[13px] font-medium text-muted-foreground">{dateLabel}</span>
         <DateField value={date} onChange={(v) => setDate(v || today())} className={box} />
       </div>
+      <Labelled label="Note (optional)">
+        <Textarea
+          rows={2}
+          maxLength={300}
+          value={note}
+          placeholder="e.g. INV-024, sent to the client's finance team"
+          onChange={(e) => setNote(e.target.value)}
+          className="text-base md:text-sm"
+        />
+      </Labelled>
       <button
         type="button"
         disabled={pending}
