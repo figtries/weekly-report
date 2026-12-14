@@ -26,7 +26,7 @@ async function BillingBody() {
   if (!id) return <Message text="Open a project first, then its termins appear here." />;
 
   const level = await billingAccessFor(id);
-  if (level === 'none') return <Message text="You do not have access to Payment milestones for this project." />;
+  if (level === 'none') return <Message text="You do not have access to Payment Milestones for this project." />;
 
   const view = billingViewOf(id);
   if (!view) return <Message text="This project has no weekly progress yet, so there is nothing to bill against." />;

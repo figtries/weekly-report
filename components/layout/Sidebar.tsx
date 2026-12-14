@@ -128,7 +128,7 @@ const DESTINATIONS: Entry[] = [
   },
   {
     // Termins the project sets up for itself, and what is billable, billed and paid.
-    label: 'Payment milestones',
+    label: 'Payment Milestones',
     icon: Wallet,
     href: () => '/billing',
     area: 'billing',
