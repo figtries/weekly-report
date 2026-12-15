@@ -2,10 +2,11 @@
 
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, ChevronRight, ListTree, Pause, Pencil, Plus, Receipt, Trash2, TriangleAlert, X } from 'lucide-react';
+import { CalendarClock, Check, ChevronRight, Coins, ListTree, Pause, Pencil, Plus, Receipt, Tag, Trash2, TriangleAlert, X } from 'lucide-react';
 
 import { Reveal } from '@/components/motion/Reveal';
 import PageHeader from '@/components/layout/PageHeader';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DateField from '@/components/ui/DateField';
 import MoneyInput from '@/components/ui/MoneyInput';
 import SoftSheet from '@/components/ui/SoftSheet';
@@ -134,10 +135,10 @@ function coverOf(pct: number, count: number): { text: string; tone: 'muted' | 'o
     : { text: `Over contract by ${fmtPct(-gap)}`, tone: 'bad' };
 }
 
-const VALUE_KINDS: { key: ValueKind; label: string }[] = [
-  { key: 'budget', label: 'Budget' },
-  { key: 'percent', label: '% of contract' },
-  { key: 'amount', label: 'Fixed amount' },
+const VALUE_KINDS: { key: ValueKind; label: string; short: string }[] = [
+  { key: 'budget', label: 'Budget', short: 'Budget' },
+  { key: 'percent', label: '% of contract', short: '% of contract' },
+  { key: 'amount', label: 'Fixed amount', short: 'Amount' },
 ];
 
 const CONDITIONS: { key: Condition['kind']; label: string }[] = [
@@ -154,6 +155,9 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
   const [picking, setPicking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // The milestone open in the edit sheet, and whether its Remove is being confirmed.
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const plan = useMemo(() => {
     const byId = new Map(view.nodes.map((n) => [n.id, n]));
@@ -216,6 +220,8 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
     setDraft(view.raw.length ? view.raw : [blankTermin(0)]);
     setError(null);
     setEditing(true);
+    // The first one opens straight into its sheet: there is nothing to pick from yet.
+    setOpenIdx(view.raw.length ? null : 0);
   }
   function stopEditing() {
     setDraft(view.raw);
@@ -238,6 +244,351 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
     const part = scopeText(t) ?? 'the work';
     return c.kind === 'scopeDone' ? `Due when ${part} is complete` : `Due when ${part} reaches ${c.threshold}%`;
   };
+
+  /* ---- The milestone editor (look A, picked 15 Dec 2026): the list stays a list, and one
+       milestone at a time opens in a side sheet whose Save never leaves the screen. ---- */
+
+  const formOf = (i: number) => {
+    const t = draft[i];
+    const amount = amountOf(t, contract, plan.budget);
+    const rest = Math.round((100 - (draftPct - pctOfDraft(t))) * 100) / 100;
+    const needsWork = t.condition.kind === 'scope' || t.condition.kind === 'scopeDone' || t.valueKind === 'budget';
+    const takenBy = new Map<string, number[]>();
+    draft.forEach((u, j) => {
+      if (j === i) return;
+      for (const id of u.scope.flatMap(plan.under)) takenBy.set(id, [...(takenBy.get(id) ?? []), j + 1]);
+    });
+    const shared = overlaps.get(i);
+    const part = scopeText(t);
+    const asksProgress = t.condition.kind === 'scope' || t.condition.kind === 'project';
+    const pickKind = (valueKind: ValueKind) =>
+      // Switching keeps the money: the typed figure starts from what it was worth.
+      patch(i, {
+        valueKind,
+        value:
+          valueKind === 'percent'
+            ? Math.round(share(amount) * 100) / 100
+            : valueKind === 'amount'
+              ? Math.round(amount)
+              : 0,
+      });
+    const equals =
+      t.valueKind === 'percent' ? `= ${money(amount)}` : part || t.valueKind === 'amount' ? `= ${fmtPct(share(amount))}` : '';
+
+    const figure = (
+      <div className="flex h-11 min-w-0 grow items-center rounded-lg border bg-card sm:h-10">
+        {t.valueKind === 'budget' && (
+          <span className={cn('min-w-0 flex-1 truncate px-3 text-sm tabular-nums', part ? 'font-semibold' : 'text-muted-foreground')}>
+            {part ? money(amount) : 'Pick work first'}
+          </span>
+        )}
+        {t.valueKind === 'percent' && (
+          <>
+            <PercentBox value={t.value} onValue={(value) => patch(i, { value })} className={inBox} />
+            <span className="text-sm text-muted-foreground">%</span>
+          </>
+        )}
+        {t.valueKind === 'amount' && (
+          <>
+            <span className="pl-3 text-sm text-muted-foreground">{view.currency}</span>
+            <MoneyInput
+              defaultValue={t.value ? String(t.value) : ''}
+              resetKey={`${t.id}-${t.valueKind}-${t.value === 0 ? 0 : 'x'}`}
+              onValueChange={(raw) => patch(i, { value: raw === '' ? 0 : Number(raw) })}
+              placeholder="0"
+              className={inBox}
+            />
+          </>
+        )}
+        {equals && <span className="shrink-0 px-3 text-[13px] tabular-nums text-muted-foreground">{equals}</span>}
+      </div>
+    );
+
+    const fill =
+      t.valueKind !== 'budget' && rest > 0 && Math.abs(rest - pctOfDraft(t)) > 0.01 ? (
+        <button
+          type="button"
+          onClick={() => patch(i, { value: t.valueKind === 'percent' ? rest : Math.round((contract * rest) / 100) })}
+          className="mt-2 text-[13px] font-semibold text-chart-1 hover:underline"
+        >
+          Fill remaining {fmtPct(rest)}
+        </button>
+      ) : null;
+
+    const value = (
+      <>
+        {/* A grey track with a white pill, the three of equal width (look A, 15 Dec 2026). */}
+        <div className="mb-2 grid grid-cols-3 rounded-lg bg-muted p-1">
+          {VALUE_KINDS.map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              aria-pressed={t.valueKind === o.key}
+              onClick={() => pickKind(o.key)}
+              className={cn(
+                'h-9 min-w-0 truncate rounded-md px-1 text-[13px] font-medium transition-colors duration-300 ease-ios',
+                t.valueKind === o.key ? 'bg-card text-foreground shadow-sm ring-1 ring-foreground/5' : 'text-muted-foreground',
+              )}
+            >
+              {o.short}
+            </button>
+          ))}
+        </div>
+        {figure}
+      </>
+    );
+
+    return (
+      <div className="@container space-y-4">
+        {/* The milestone in one sentence: what the form will do, before any box. */}
+        <div className="flex items-start gap-2.5 rounded-lg bg-chart-1/8 px-3.5 py-2.5 text-sm ring-1 ring-chart-1/15">
+          <Receipt className="mt-0.5 size-4 shrink-0 text-chart-1" aria-hidden />
+          <p>
+            Bills <span className="font-semibold tabular-nums">{money(amount)}</span>{' '}
+            <span className="tabular-nums text-muted-foreground">({fmtPct(share(amount))} of contract)</span>.{' '}
+            {conditionText(t)}.
+          </p>
+        </div>
+
+        <div className="grid gap-x-5 gap-y-4 @xl:grid-cols-2">
+          <Field icon={Tag} label="Name" className="@xl:col-span-2">
+            <Input
+              className={field}
+              placeholder="e.g. Down payment"
+              value={t.name}
+              onChange={(e) => patch(i, { name: e.target.value })}
+            />
+          </Field>
+
+          <Field icon={ListTree} label="Covers" hint="A heading includes everything under it" className="@xl:col-span-2">
+            <div className="flex items-center gap-2 rounded-lg border bg-muted/40 py-1.5 pr-1.5 pl-3">
+              <div className="min-w-0 flex-1">
+                <p className={cn('truncate text-sm', part ? 'font-medium' : 'text-muted-foreground')}>
+                  {part ?? 'No work picked'}
+                </p>
+                {part && (
+                  <p className="text-xs tabular-nums text-muted-foreground">Budget {money(plan.budget(t.scope))}</p>
+                )}
+              </div>
+              <button type="button" onClick={() => setPicking(picking === t.id ? null : t.id)} className={outlineBtn}>
+                <ListTree className="size-4" aria-hidden />
+                {picking === t.id ? 'Done' : part ? 'Change' : 'Pick work'}
+              </button>
+            </div>
+            {shared && (
+              <p className="mt-2 text-sm text-bad">
+                Also in milestone {shared.map((j) => j + 1).join(', ')}: would be billed twice.
+              </p>
+            )}
+            {needsWork && !part && picking !== t.id && <p className="mt-2 text-sm text-bad">Pick the work it covers.</p>}
+            {picking === t.id && (
+              <div className="mt-3">
+                <PlanPicker
+                  nodes={view.nodes}
+                  scope={t.scope}
+                  onChange={(scope) => patch(i, { scope })}
+                  takenBy={takenBy}
+                  money={money}
+                />
+              </div>
+            )}
+          </Field>
+
+          <Field icon={Coins} label="Value">
+            {value}
+            {fill}
+          </Field>
+
+          <Field icon={CalendarClock} label="Due when">
+            <div className="flex gap-2">
+              <NativeSelect
+                aria-label="Due when"
+                className={field}
+                wrapperClassName="min-w-0 flex-1"
+                value={t.condition.kind}
+                onChange={(e) => {
+                  const kind = e.target.value as Condition['kind'];
+                  patch(i, {
+                    condition:
+                      kind === 'manual' || kind === 'scopeDone' ? { kind } : { kind, threshold: t.condition.threshold ?? 100 },
+                  });
+                }}
+              >
+                {CONDITIONS.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.label}
+                  </option>
+                ))}
+              </NativeSelect>
+              {asksProgress && (
+                <span className="flex h-11 w-24 shrink-0 items-center rounded-lg border bg-card sm:h-10">
+                  <PercentBox
+                    value={t.condition.threshold ?? 0}
+                    onValue={(threshold) => patch(i, { condition: { ...t.condition, threshold } })}
+                    className={inBox}
+                  />
+                  <span className="pr-3 text-sm text-muted-foreground">%</span>
+                </span>
+              )}
+            </div>
+          </Field>
+        </div>
+      </div>
+    );
+  };
+
+  const nameOf = (i: number) => draft[i].name.trim() || `Milestone ${i + 1}`;
+  const badge = (i: number) => (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-sm font-semibold tabular-nums text-chart-1">
+      {i + 1}
+    </span>
+  );
+  /** Remove writes at once: the sheet it was pressed in is closing, so there is no Save after it. */
+  function removeOne() {
+    if (openIdx === null) return;
+    const id = draft[openIdx].id;
+    const next = view.raw.filter((t) => t.id !== id);
+    save(next, () => {
+      setDraft((d) => d.filter((t) => t.id !== id));
+      setRemoving(false);
+      setPicking(null);
+      setOpenIdx(null);
+    });
+  }
+  const saveBtn = (after: () => void, className?: string) => (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => save(draft, after)}
+      className={cn('btn-primary flex h-11 items-center justify-center gap-1.5 rounded-lg px-5 text-sm font-semibold sm:h-10', className)}
+    >
+      <Check className="size-4" aria-hidden />
+      {pending ? 'Saving…' : 'Save'}
+    </button>
+  );
+  const cancelBtn = (onClick: () => void, className?: string) => (
+    <button type="button" onClick={onClick} className={cn('btn-cancel h-11 rounded-lg px-5 text-sm font-medium sm:h-10', className)}>
+      Cancel
+    </button>
+  );
+  /** One milestone, closed: what it bills and when, one press from its form. */
+  const closedRow = (i: number) => {
+    const t = draft[i];
+    return (
+      <li key={t.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
+        {badge(i)}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[15px] font-semibold">{nameOf(i)}</p>
+          <p className="truncate text-[13px] text-muted-foreground">
+            <span className="font-semibold tabular-nums text-foreground">{money(amountOf(t, contract, plan.budget))}</span> ·{' '}
+            {conditionText(t)}
+          </p>
+        </div>
+        <button type="button" onClick={() => openOne(i)} className={outlineBtn}>
+          <Pencil className="size-4" aria-hidden />
+          <span className="hidden sm:inline">Edit</span>
+        </button>
+      </li>
+    );
+  };
+  /** Back to the stored milestone, or gone if it was never saved. */
+  function cancelOne() {
+    if (openIdx === null) return;
+    const id = draft[openIdx]?.id;
+    const stored = view.raw.find((t) => t.id === id);
+    setDraft((d) => (stored ? d.map((t) => (t.id === id ? stored : t)) : d.filter((t) => t.id !== id)));
+    setPicking(null);
+    setOpenIdx(null);
+  }
+  function openOne(i: number) {
+    setPicking(null);
+    setError(null);
+    setOpenIdx(i);
+  }
+  function addOne() {
+    setDraft((d) => [...d, blankTermin(d.length)]);
+    setOpenIdx(draft.length);
+  }
+  const header = (right?: React.ReactNode) => (
+    <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6">
+      <div className="min-w-0">
+        <h2 className={TYPE.cardTitle}>Edit milestones</h2>
+        <p className={cn('mt-0.5 text-[13px] font-medium', coverText[draftCover.tone])}>{draftCover.text}</p>
+      </div>
+      {right}
+    </div>
+  );
+  const addRow = (
+    <div className="border-t px-4 py-3 sm:px-6">
+      <button type="button" onClick={addOne} className="btn-cancel flex h-11 items-center gap-1.5 rounded-lg px-4 text-sm font-medium sm:h-10">
+        <Plus className="size-4" aria-hidden />
+        Add milestone
+      </button>
+    </div>
+  );
+  const doneBtn = (
+    <button type="button" onClick={stopEditing} className="btn-cancel h-11 shrink-0 rounded-lg px-5 text-sm font-medium sm:h-10">
+      Done
+    </button>
+  );
+
+  const editor = (
+    <>
+      <Card className="gap-0 py-0">
+        {header(doneBtn)}
+        <ul className="divide-y">{draft.map((_, i) => closedRow(i))}</ul>
+        {addRow}
+        {error && openIdx === null && <p className="border-t px-4 py-3 text-sm text-destructive sm:px-6">{error}</p>}
+      </Card>
+      <SoftSheet
+        open={openIdx !== null && openIdx < draft.length}
+        onClose={cancelOne}
+        side
+        label="Edit milestone"
+        className="flex flex-col px-0 pb-0 sm:pt-0"
+      >
+        {openIdx !== null && openIdx < draft.length && (
+          <>
+            <div className="flex items-center gap-3 border-b px-5 pb-3 pt-1 sm:pt-5">
+              {badge(openIdx)}
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium text-muted-foreground">Milestone {openIdx + 1}</p>
+                <p className="truncate text-lg font-semibold">{nameOf(openIdx)}</p>
+              </div>
+              <button
+                type="button"
+                aria-label={`Remove ${nameOf(openIdx)}`}
+                onClick={() => setRemoving(true)}
+                className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-bad/10 hover:text-bad sm:size-10"
+              >
+                <Trash2 className="size-4" aria-hidden />
+              </button>
+            </div>
+            <div className="flex-1 p-5">{formOf(openIdx)}</div>
+            {error && <p className="px-5 pb-3 text-sm text-destructive">{error}</p>}
+            {/* Save rides the sheet's foot, never more than a glance away. */}
+            <div className="sticky bottom-0 mt-auto grid grid-cols-2 gap-2 border-t bg-card p-5">
+              {cancelBtn(cancelOne)}
+              {saveBtn(() => {
+                setPicking(null);
+                setOpenIdx(null);
+              })}
+            </div>
+          </>
+        )}
+      </SoftSheet>
+      <ConfirmDialog
+        open={removing}
+        title={`Remove ${openIdx !== null && openIdx < draft.length ? nameOf(openIdx) : 'milestone'}?`}
+        message="It leaves the list straight away, with anything recorded against it."
+        confirmLabel="Remove"
+        busyLabel="Removing…"
+        busy={pending}
+        onCancel={() => setRemoving(false)}
+        onConfirm={removeOne}
+      />
+    </>
+  );
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -379,260 +730,9 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
             {error && <p className="border-t px-4 py-3 text-sm text-destructive sm:px-6">{error}</p>}
           </Card>
         ) : (
-          /* ---- Editing: each milestone is a part of the plan ---- */
-          <Card className="gap-0 py-0">
-            <div className="border-b px-4 py-3.5 sm:px-6">
-              <h2 className={TYPE.cardTitle}>Edit milestones</h2>
-              <p className={cn('mt-0.5 text-[13px] font-medium', coverText[draftCover.tone])}>{draftCover.text}</p>
-            </div>
-
-            <div className="space-y-4 p-4 sm:p-6">
-              {draft.length === 0 && <p className="text-sm text-muted-foreground">Press Add milestone to start.</p>}
-
-              {draft.map((t, i) => {
-                const amount = amountOf(t, contract, plan.budget);
-                const rest = Math.round((100 - (draftPct - pctOfDraft(t))) * 100) / 100;
-                const needsWork =
-                  t.condition.kind === 'scope' || t.condition.kind === 'scopeDone' || t.valueKind === 'budget';
-                const takenBy = new Map<string, number[]>();
-                draft.forEach((u, j) => {
-                  if (j === i) return;
-                  for (const id of u.scope.flatMap(plan.under)) takenBy.set(id, [...(takenBy.get(id) ?? []), j + 1]);
-                });
-                const shared = overlaps.get(i);
-                const part = scopeText(t);
-                const asksProgress = t.condition.kind === 'scope' || t.condition.kind === 'project';
-                return (
-                  <section key={t.id} className="rounded-lg border bg-card">
-                    <div className="flex items-center justify-between gap-3 border-b px-3 py-2.5 sm:px-4">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-chart-1/10 text-sm font-semibold tabular-nums text-chart-1">
-                          {i + 1}
-                        </span>
-                        <span className="min-w-0 truncate text-sm font-semibold">
-                          {t.name.trim() || `Milestone ${i + 1}`}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${t.name.trim() || `milestone ${i + 1}`}`}
-                        onClick={() => setDraft((d) => d.filter((_, k) => k !== i))}
-                        className="btn-cancel flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-sm sm:h-10"
-                      >
-                        <Trash2 className="size-4" aria-hidden />
-                        <span className="hidden sm:inline">Remove</span>
-                      </button>
-                    </div>
-
-                    <div className="divide-y">
-                      <Step title="Name">
-                        <Input
-                          className={field}
-                          placeholder="e.g. Down payment"
-                          value={t.name}
-                          onChange={(e) => patch(i, { name: e.target.value })}
-                        />
-                      </Step>
-
-                      <Step title="Covers" hint="Pick from the plan. A heading includes everything under it.">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                          <div className="min-w-0 flex-1 rounded-lg bg-muted/50 px-3 py-2.5">
-                            <p className={cn('text-sm', part ? 'font-medium' : 'text-muted-foreground')}>
-                              {part ?? 'No work picked'}
-                            </p>
-                            {part && (
-                              <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                                Budget {money(plan.budget(t.scope))}
-                              </p>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setPicking(picking === t.id ? null : t.id)}
-                            className={cn(outlineBtn, 'w-full sm:w-auto')}
-                          >
-                            <ListTree className="size-4" aria-hidden />
-                            {picking === t.id ? 'Done' : part ? 'Change' : 'Pick work'}
-                          </button>
-                        </div>
-                        {shared && (
-                          <p className="mt-2 text-sm text-bad">
-                            Also in milestone {shared.map((j) => j + 1).join(', ')}: would be billed twice.
-                          </p>
-                        )}
-                        {needsWork && !part && picking !== t.id && (
-                          <p className="mt-2 text-sm text-bad">Pick the work it covers.</p>
-                        )}
-                        {picking === t.id && (
-                          <div className="mt-3">
-                            <PlanPicker
-                              nodes={view.nodes}
-                              scope={t.scope}
-                              onChange={(scope) => patch(i, { scope })}
-                              takenBy={takenBy}
-                              money={money}
-                            />
-                          </div>
-                        )}
-                      </Step>
-
-                      <Step title="Value">
-                        <Segmented
-                          options={VALUE_KINDS}
-                          value={t.valueKind}
-                          onChange={(valueKind) =>
-                            // Switching keeps the money: the typed figure starts from what it was worth.
-                            patch(i, {
-                              valueKind,
-                              value:
-                                valueKind === 'percent'
-                                  ? Math.round(share(amount) * 100) / 100
-                                  : valueKind === 'amount'
-                                    ? Math.round(amount)
-                                    : 0,
-                            })
-                          }
-                        />
-                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-                          {t.valueKind === 'budget' && (
-                            <p className="text-[15px] font-semibold tabular-nums">
-                              {part ? money(amount) : 'Pick work first'}
-                            </p>
-                          )}
-                          {t.valueKind === 'percent' && (
-                            <div className="flex w-32 items-center rounded-lg border bg-card">
-                              <PercentBox value={t.value} onValue={(value) => patch(i, { value })} className={inBox} />
-                              <span className="pr-3 text-sm text-muted-foreground">%</span>
-                            </div>
-                          )}
-                          {t.valueKind === 'amount' && (
-                            <div className="flex w-full items-center rounded-lg border bg-card sm:max-w-72">
-                              <span className="pl-3 text-sm text-muted-foreground">{view.currency}</span>
-                              <MoneyInput
-                                defaultValue={t.value ? String(t.value) : ''}
-                                resetKey={`${t.id}-${t.valueKind}-${t.value === 0 ? 0 : 'x'}`}
-                                onValueChange={(raw) => patch(i, { value: raw === '' ? 0 : Number(raw) })}
-                                placeholder="0"
-                                className={inBox}
-                              />
-                            </div>
-                          )}
-                          {(t.valueKind !== 'budget' || part) && (
-                            <span className="text-sm tabular-nums text-muted-foreground">
-                              {t.valueKind === 'percent'
-                                ? `= ${money(amount)}`
-                                : `= ${fmtPct(share(amount))} of contract`}
-                            </span>
-                          )}
-                        </div>
-                        {t.valueKind !== 'budget' && rest > 0 && Math.abs(rest - pctOfDraft(t)) > 0.01 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patch(i, {
-                                value: t.valueKind === 'percent' ? rest : Math.round((contract * rest) / 100),
-                              })
-                            }
-                            className="btn-cancel mt-2 h-11 rounded-lg px-3.5 text-sm font-medium sm:h-10"
-                          >
-                            Fill remaining {fmtPct(rest)}
-                          </button>
-                        )}
-                      </Step>
-
-                      <Step title="Due when">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                          <NativeSelect
-                            aria-label="Due when"
-                            className={cn(field, 'sm:flex-1')}
-                            value={t.condition.kind}
-                            onChange={(e) => {
-                              const kind = e.target.value as Condition['kind'];
-                              patch(i, {
-                                condition:
-                                  kind === 'manual' || kind === 'scopeDone'
-                                    ? { kind }
-                                    : { kind, threshold: t.condition.threshold ?? 100 },
-                              });
-                            }}
-                          >
-                            {CONDITIONS.map((c) => (
-                              <option key={c.key} value={c.key}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </NativeSelect>
-                          {asksProgress && (
-                            <label className="flex shrink-0 items-center gap-2">
-                              <span className="text-sm text-muted-foreground">Progress</span>
-                              <span className="flex w-28 items-center rounded-lg border bg-card">
-                                <PercentBox
-                                  value={t.condition.threshold ?? 0}
-                                  onValue={(threshold) => patch(i, { condition: { ...t.condition, threshold } })}
-                                  className={inBox}
-                                />
-                                <span className="pr-3 text-sm text-muted-foreground">%</span>
-                              </span>
-                            </label>
-                          )}
-                        </div>
-                        <p className="mt-2 text-sm text-muted-foreground">{conditionText(t)}.</p>
-                      </Step>
-                    </div>
-                  </section>
-                );
-              })}
-
-              {error && <p className="text-sm text-destructive">{error}</p>}
-            </div>
-
-            <div className="flex flex-col-reverse gap-3 border-t bg-muted/30 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-              <button
-                type="button"
-                onClick={() => setDraft((d) => [...d, blankTermin(d.length)])}
-                className="btn-cancel flex h-11 items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-medium"
-              >
-                <Plus className="size-4" aria-hidden />
-                Add milestone
-              </button>
-              <div className="grid grid-cols-2 gap-3 sm:flex">
-                <button
-                  type="button"
-                  onClick={stopEditing}
-                  className="btn-cancel h-11 rounded-lg px-5 text-sm font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() =>
-                    save(draft, () => {
-                      setPicking(null);
-                      setEditing(false);
-                    })
-                  }
-                  className="btn-primary flex h-11 items-center justify-center gap-1.5 rounded-lg px-5 text-sm font-semibold"
-                >
-                  <Check className="size-4" aria-hidden />
-                  {pending ? 'Saving…' : 'Save'}
-                </button>
-              </div>
-            </div>
-          </Card>
+          editor
         )}
       </Reveal>
-    </div>
-  );
-}
-
-/** One question of a milestone's setup: a title, an optional hint, the answer below. */
-function Step({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="px-3 py-4 sm:px-4">
-      <p className="text-sm font-semibold">{title}</p>
-      {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
-      <div className="mt-2.5">{children}</div>
     </div>
   );
 }
@@ -1157,31 +1257,30 @@ function PercentBox({
   );
 }
 
-function Segmented<K extends string>({
-  options,
-  value,
-  onChange,
+/** One question of a milestone: an icon and a label over the answer, the hint on the same line. */
+function Field({
+  icon: Icon,
+  label,
+  hint,
+  className,
+  children,
 }: {
-  options: { key: K; label: string }[];
-  value: K;
-  onChange: (k: K) => void;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  hint?: string;
+  className?: string;
+  children: React.ReactNode;
 }) {
   return (
-    <div className="grid w-full grid-cols-3 rounded-lg border bg-card p-1 sm:inline-grid sm:w-auto">
-      {options.map((o) => (
-        <button
-          key={o.key}
-          type="button"
-          aria-pressed={value === o.key}
-          onClick={() => onChange(o.key)}
-          className={cn(
-            'h-10 min-w-0 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap transition-colors duration-300 ease-ios sm:h-9 sm:px-4 sm:text-sm',
-            value === o.key ? 'bg-chart-1 text-white shadow-sm' : 'text-muted-foreground hover:bg-muted',
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div className={cn('min-w-0', className)}>
+      <div className="mb-1.5 flex items-center gap-2">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-chart-1/10 text-chart-1">
+          <Icon className="size-3.5" aria-hidden />
+        </span>
+        <span className="text-sm font-semibold">{label}</span>
+        {hint && <span className="min-w-0 truncate text-[13px] text-muted-foreground">· {hint}</span>}
+      </div>
+      {children}
     </div>
   );
 }
