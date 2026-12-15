@@ -339,18 +339,16 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
     );
 
     return (
-      <div className="@container space-y-4">
+      <div className="@container space-y-5">
         {/* The milestone in one sentence: what the form will do, before any box. */}
         <div className="flex items-start gap-2.5 rounded-lg bg-chart-1/8 px-3.5 py-2.5 text-sm ring-1 ring-chart-1/15">
           <Receipt className="mt-0.5 size-4 shrink-0 text-chart-1" aria-hidden />
           <p>
-            Bills <span className="font-semibold tabular-nums">{money(amount)}</span>{' '}
-            <span className="tabular-nums text-muted-foreground">({fmtPct(share(amount))} of contract)</span>.{' '}
-            {conditionText(t)}.
+            Bills <span className="font-semibold tabular-nums">{money(amount)}</span>. {conditionText(t)}.
           </p>
         </div>
 
-        <div className="grid gap-x-5 gap-y-4 @xl:grid-cols-2">
+        <div className="grid gap-x-5 gap-y-5 @xl:grid-cols-2">
           <Field icon={Tag} label="Name" className="@xl:col-span-2">
             <Input
               className={field}
@@ -360,13 +358,14 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
             />
           </Field>
 
-          <Field icon={ListTree} label="Covers" hint="A heading includes everything under it" className="@xl:col-span-2">
+          <Field icon={ListTree} label="Covers" className="@xl:col-span-2">
             <div className="flex items-center gap-2 rounded-lg border bg-muted/40 py-1.5 pr-1.5 pl-3">
               <div className="min-w-0 flex-1">
                 <p className={cn('truncate text-sm', part ? 'font-medium' : 'text-muted-foreground')}>
                   {part ?? 'No work picked'}
                 </p>
-                {part && (
+                {/* With Value on Budget the box below already says this figure. */}
+                {part && t.valueKind !== 'budget' && (
                   <p className="text-xs tabular-nums text-muted-foreground">Budget {money(plan.budget(t.scope))}</p>
                 )}
               </div>
@@ -549,12 +548,9 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
       >
         {openIdx !== null && openIdx < draft.length && (
           <>
-            <div className="flex items-center gap-3 border-b px-5 pb-3 pt-1 sm:pt-5">
+            <div className="flex items-center gap-3 border-b px-5 pb-4 pt-1 sm:pt-4">
               {badge(openIdx)}
-              <div className="min-w-0 flex-1">
-                <p className="text-[13px] font-medium text-muted-foreground">Milestone {openIdx + 1}</p>
-                <p className="truncate text-lg font-semibold">{nameOf(openIdx)}</p>
-              </div>
+              <p className="min-w-0 flex-1 truncate text-lg font-semibold">{nameOf(openIdx)}</p>
               <button
                 type="button"
                 aria-label={`Remove ${nameOf(openIdx)}`}
@@ -1257,28 +1253,25 @@ function PercentBox({
   );
 }
 
-/** One question of a milestone: an icon and a label over the answer, the hint on the same line. */
+/** One question of a milestone: an icon and a label over the answer. */
 function Field({
   icon: Icon,
   label,
-  hint,
   className,
   children,
 }: {
   icon: React.ComponentType<{ className?: string }>;
   label: string;
-  hint?: string;
   className?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className={cn('min-w-0', className)}>
-      <div className="mb-1.5 flex items-center gap-2">
+      <div className="mb-2 flex items-center gap-2">
         <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-chart-1/10 text-chart-1">
           <Icon className="size-3.5" aria-hidden />
         </span>
         <span className="text-sm font-semibold">{label}</span>
-        {hint && <span className="min-w-0 truncate text-[13px] text-muted-foreground">· {hint}</span>}
       </div>
       {children}
     </div>
