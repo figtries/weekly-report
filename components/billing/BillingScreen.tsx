@@ -242,7 +242,7 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
   return (
     <div className="space-y-4 sm:space-y-6">
       <PageHeader title="Payment Milestones">
-        <span className="font-semibold text-foreground">{view.projectName}</span> · Week {view.currentWeek}
+        <span className="font-semibold text-foreground">{view.projectName}</span>
       </PageHeader>
 
       {/* ---- Hero: where the contract's money stands. Layout is the approved one; only the
@@ -251,7 +251,14 @@ export default function BillingScreen({ view, projectId, canEdit }: Props) {
         <Card className="py-0">
           <CardContent className="grid gap-6 p-4 sm:p-6 lg:grid-cols-[1.15fr_1fr] lg:gap-8">
             <div className="min-w-0">
-              <p className={TYPE.statLabel}>Contract value</p>
+              {/* The week these figures stand at, on the figures themselves. Lucille's blue, as
+                  the sidebar's project initial: green here would read as "Paid". */}
+              <div className="flex items-center justify-between gap-3">
+                <p className={TYPE.cardTitle}>Contract value</p>
+                <span className="rounded-[10px] bg-chart-1/10 px-2.5 py-1 text-[13px] font-semibold text-primary tabular-nums">
+                  Week {view.currentWeek}
+                </span>
+              </div>
               <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">
                 {money(totals.contract)}
               </p>
