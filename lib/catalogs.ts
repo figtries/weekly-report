@@ -32,10 +32,10 @@ export function templateDelayCauses(): CatalogEntry[] {
 /** Ids are the `WeatherInfo` field names — renaming a label must not move a slot. */
 export function templateWeather(): CatalogEntry[] {
   return [
-    { id: 'hujanDeras', label: 'Hujan Deras' },
-    { id: 'hujanSedang', label: 'Hujan Sedang' },
-    { id: 'berawanMendung', label: 'Berawan / Mendung' },
-    { id: 'cerahTerang', label: 'Cerah / Terang' },
+    { id: 'hujanDeras', label: 'Heavy rain' },
+    { id: 'hujanSedang', label: 'Moderate rain' },
+    { id: 'berawanMendung', label: 'Cloudy' },
+    { id: 'cerahTerang', label: 'Clear' },
   ];
 }
 
@@ -86,10 +86,20 @@ export function getCatalogs(db: Database): ProjectCatalogs {
   };
 }
 
+// The template's labels were Indonesian until 16 Dec 2026 and projects made
+// before then stored them. The app is English, so those defaults read in
+// English; a label a project typed for itself is left as typed.
+const LEGACY_WEATHER: Record<string, string> = {
+  'Hujan Deras': 'Heavy rain',
+  'Hujan Sedang': 'Moderate rain',
+  'Berawan / Mendung': 'Cloudy',
+  'Cerah / Terang': 'Clear',
+};
+
 /** Weather label by `WeatherInfo` key, ready for the form and the printed sheet. */
 export function weatherLabels(db: Database): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const w of getCatalogs(db).weather) out[w.id] = w.label;
+  for (const w of getCatalogs(db).weather) out[w.id] = LEGACY_WEATHER[w.label] ?? w.label;
   return out;
 }
 
