@@ -23,6 +23,7 @@ import type { Network } from '@/lib/chains';
 import type { BarFact } from '@/lib/bar-facts';
 import type { BarView } from '@/lib/bar-view';
 import { KIND_LABEL, paintCss } from '@/lib/bar-view';
+import { cn } from '@/lib/utils';
 import { ReadyKindView, warmKindView } from './links-panel-loader';
 
 // Lazy: the planner's first load does not carry the Links panel. ScheduleSheet
@@ -175,6 +176,7 @@ export default function RowMenu({
   const [unitLabel, setUnitLabel] = useState(row.unitLabel ?? '');
   const [unitValue, setUnitValue] = useState('');
   const [mode, setMode] = useState<'menu' | 'unit' | 'delete' | 'links' | 'kind' | 'label' | 'milestone'>(initialMode);
+  const framed = mode === 'kind' || mode === 'links';
   const fact = facts[row.id];
   const kindName = fact?.kindId ? KIND_LABEL[fact.kindId] ?? null : null;
   const ownLabel = view.labels.find((l) => l.id === row.barLabel) ?? null;
@@ -243,19 +245,21 @@ export default function RowMenu({
     <SoftSheet open={open} onClose={onClose} onExited={onExited} label={row.name} size="sm">
         {/* The kind view has no Back of its own (12 Nov 2026): the X closes the
             sheet, top right, where the activity panel has its. */}
-        <div className="flex items-start gap-2">
+        {/* Kind and Links are framed pop-ups (16 Dec 2026): the head sits over
+            a hairline, with a round outlined close. */}
+        <div className={cn('flex items-start gap-2', framed && '-mx-4 border-b px-4 pb-3')}>
           <div className="min-w-0 flex-1">
             <p className="text-[12px] tabular-nums text-muted-foreground">Row {row.code}</p>
             <p className="mt-0.5 text-sm font-semibold leading-snug">{row.name}</p>
           </div>
-          {mode === 'kind' && (
+          {framed && (
             <button
               type="button"
               onClick={() => onClose()}
               aria-label="Close"
-              className="-mr-2 -mt-1 grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="grid size-10 shrink-0 place-items-center rounded-full border text-muted-foreground transition-colors duration-200 ease-ios hover:bg-muted hover:text-foreground sm:size-8"
             >
-              <X className="size-5" strokeWidth={1.75} aria-hidden />
+              <X className="size-4" aria-hidden />
             </button>
           )}
         </div>
@@ -482,7 +486,7 @@ export default function RowMenu({
               network={network}
               names={names}
               suggestions={suggestions}
-              onBack={() => (initialMode === 'links' ? onClose() : setMode('menu'))}
+              onBack={initialMode === 'links' ? undefined : () => setMode('menu')}
               onCancel={onClose}
               onSaved={(sheet, touched) => {
                 onLinksSaved(sheet, touched);

@@ -1,15 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
-import { ArrowLeft, Plus, Search, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Flag, Info, Plus, Search, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react';
 
 import { whySentence, wouldLoop, type Network } from '@/lib/chains';
-import { LINK_TYPES, MAX_WAIT, WAY_LABEL, type LinkType, type StoredLink } from '@/lib/links';
+import { LINK_TYPES, WAY_LABEL, type LinkType, type StoredLink } from '@/lib/links';
 import type { Sheet, SheetRow } from '@/lib/sheet';
 import { saveRowLinksAction } from '@/lib/sheet-actions';
 import { cn } from '@/lib/utils';
 import { matchesSearch, searchWords } from '@/lib/search';
 import NativeSelect from '@/components/ui/NativeSelect';
+import WaitStepper from './WaitStepper';
 
 /**
  * One activity's links: what it waits for, what waits for it, and one sentence
@@ -41,7 +42,8 @@ export default function LinksPanel({
   names: Map<string, string>;
   /** The date-chain guesses, worked out on the client. */
   suggestions: string[];
-  onBack: () => void;
+  /** Back to the row menu; absent when the panel was opened on its own. */
+  onBack?: () => void;
   /** Cancel closes the pop-up; Back returns to the row menu. */
   onCancel: () => void;
   onSaved: (sheet: Sheet, touched: string[]) => void;
@@ -97,15 +99,18 @@ export default function LinksPanel({
   const loops = (other: string, side: 'waits' | 'holds') =>
     Boolean(side === 'waits' ? wouldLoop(draft, other, row.id) : wouldLoop(draft, row.id, other));
 
+  // The status line's closing words, bold, in the tone of what they say.
   const chip = why.conflict
     ? null
     : logic?.setsProjectFinish
-      ? { text: 'Sets the project finish', tone: 'bg-bad-soft text-bad' }
+      ? { text: 'Sets the project finish.', tone: 'text-bad' }
       : logic?.canSlip != null
-        ? { text: `Can slip ${logic.canSlip} ${logic.canSlip === 1 ? 'day' : 'days'}`, tone: 'bg-muted text-foreground' }
+        ? { text: `Can slip ${logic.canSlip} ${logic.canSlip === 1 ? 'day' : 'days'}.`, tone: 'text-foreground' }
         : logic && logic.outgoing.length === 0
-          ? { text: 'Nothing waits for this yet', tone: 'bg-muted text-muted-foreground' }
-          : { text: 'Not linked through to the finish yet', tone: 'bg-muted text-muted-foreground' };
+          ? { text: 'Nothing waits for this yet.', tone: 'text-muted-foreground' }
+          : { text: 'Not linked through to the finish yet.', tone: 'text-muted-foreground' };
+  const alarm = why.conflict || logic?.setsProjectFinish;
+  const StatusIcon = why.conflict ? TriangleAlert : logic?.setsProjectFinish ? Flag : Info;
 
   const contractGap =
     row.contractFinish && row.finishDate && row.contractFinish !== row.finishDate
@@ -120,25 +125,27 @@ export default function LinksPanel({
       onSaved(res.sheet, [row.id, ...waits.map((w) => w.id)]);
     });
 
-  const clampWait = (v: string) => Math.max(0, Math.min(MAX_WAIT, Math.floor(Number(v) || 0)));
-
+  // Look B of 16 Dec 2026: each side is ONE outlined list with dividers; a
+  // link is a row with a red trash button, the way and the wait under it.
   const list = (side: 'waits' | 'holds') => {
     const items = side === 'waits' ? waits : holds;
     const set = side === 'waits' ? setWaits : setHolds;
     return items.map((l, i) => (
-      <div key={l.id} className="border-b border-border/70 py-3 last:border-b-0">
-        <div className="flex items-center gap-2 text-[14px]">
-          <span className="min-w-0 flex-1 truncate font-medium">{names.get(l.id) ?? l.id}</span>
+      <div key={l.id} className="px-3 py-2.5">
+        <div className="flex items-center gap-2 text-[13px]">
+          <span className="min-w-0 flex-1 truncate font-medium" title={names.get(l.id) ?? l.id}>
+            {names.get(l.id) ?? l.id}
+          </span>
           {side === 'waits' && logic?.setsDateBy.includes(l.id) && (
-            <span className="shrink-0 rounded-md bg-primary/10 px-2 py-0.5 text-[10.5px] font-semibold text-primary">Sets the date</span>
+            <span className="shrink-0 rounded-md bg-primary-soft px-2 py-0.5 text-[10.5px] font-semibold text-primary">Sets the date</span>
           )}
           <button
             type="button"
             aria-label={`Remove ${names.get(l.id) ?? ''}`}
             onClick={() => set(items.filter((_, k) => k !== i))}
-            className="-mr-2 grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors duration-200 ease-ios hover:bg-muted hover:text-foreground"
+            className="grid size-10 shrink-0 place-items-center rounded-lg bg-bad-soft text-bad transition-colors duration-200 ease-ios hover:bg-bad hover:text-white sm:size-9"
           >
-            <X className="size-4" />
+            <Trash2 className="size-4" aria-hidden />
           </button>
         </div>
         <div className="mt-1.5 flex gap-2">
@@ -147,7 +154,7 @@ export default function LinksPanel({
             value={l.type}
             onChange={(e) => set(items.map((x, k) => (k === i ? { ...x, type: e.target.value as LinkType } : x)))}
             wrapperClassName="min-w-0 flex-1"
-            className="h-11 border-transparent bg-muted/60 pl-3 text-[13px] md:text-[13px]"
+            className="h-11 border-input bg-card pl-3 text-[13px] font-medium sm:h-10 md:text-[13px]"
           >
             {LINK_TYPES.map((t) => (
               <option key={t} value={t}>
@@ -155,19 +162,7 @@ export default function LinksPanel({
               </option>
             ))}
           </NativeSelect>
-          <label className="flex h-11 items-center gap-1.5 rounded-lg bg-muted/60 px-3 text-[13px] text-muted-foreground focus-within:ring-2 focus-within:ring-primary/30">
-            Wait
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={MAX_WAIT}
-              value={l.wait}
-              onChange={(e) => set(items.map((x, k) => (k === i ? { ...x, wait: clampWait(e.target.value) } : x)))}
-              className="w-10 bg-transparent text-right font-medium tabular-nums text-foreground outline-none"
-            />
-            days
-          </label>
+          <WaitStepper value={l.wait} onChange={(v) => set(items.map((x, k) => (k === i ? { ...x, wait: v } : x)))} />
         </div>
       </div>
     ));
@@ -189,22 +184,22 @@ export default function LinksPanel({
       .filter((r) => !q || r.code.startsWith(q) || matchesSearch(words, r.name, ...above(r)))
       .slice(0, 50);
     return (
-      <div className="mt-2">
+      <div className="p-2">
         <div className="flex items-center gap-1">
-          <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-muted/60 px-3 focus-within:ring-2 focus-within:ring-primary/30">
+          <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input px-3 focus-within:ring-2 focus-within:ring-primary/30 sm:h-10">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <input
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Find an activity"
-              className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
+              className="min-w-0 flex-1 bg-transparent text-base outline-none sm:text-[13px]"
             />
           </label>
           <button
             type="button"
             onClick={() => setAdding(null)}
-            className="min-h-11 shrink-0 rounded-lg px-3 text-[14px] font-semibold text-primary transition-colors duration-200 ease-ios hover:bg-primary/5"
+            className="min-h-11 shrink-0 rounded-lg px-3 text-[13px] font-semibold text-primary transition-colors duration-200 ease-ios hover:bg-primary-soft sm:min-h-10"
           >
             Cancel
           </button>
@@ -224,9 +219,9 @@ export default function LinksPanel({
                     setAdding(null);
                     setQuery('');
                   }}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[14px] transition-colors duration-200 ease-ios hover:bg-muted/60 active:bg-muted disabled:opacity-50"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] transition-colors duration-200 ease-ios hover:bg-muted/60 active:bg-muted disabled:opacity-50"
                 >
-                  <span className="shrink-0 rounded bg-muted px-1.5 text-[10.5px] font-semibold tabular-nums text-muted-foreground">{r.code}</span>
+                  <span className="shrink-0 rounded border px-1.5 text-[10.5px] font-semibold tabular-nums text-muted-foreground">{r.code}</span>
                   <span className="min-w-0 flex-1 truncate">{r.name}</span>
                   {loop && <span className="shrink-0 text-[11px] text-muted-foreground">Would loop back</span>}
                 </button>
@@ -248,61 +243,92 @@ export default function LinksPanel({
           setAdding(side);
           setQuery('');
         }}
-        className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-[14px] font-semibold text-primary transition-colors duration-200 ease-ios hover:bg-primary/5"
+        className="flex min-h-11 w-full items-center gap-2 bg-muted/40 px-3 text-[13px] font-semibold text-primary transition-colors duration-200 ease-ios hover:bg-primary-soft"
       >
         <Plus className="size-4" aria-hidden />
         {label}
       </button>
     );
 
-  return (
-    <div className="animate-fade-in-up">
-      <button type="button" onClick={onBack} className="-ml-1 flex h-9 items-center gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-3.5" /> Back
-      </button>
+  const heading = (Icon: LucideIcon, tint: string, title: string) => (
+    <div className="mb-2 flex items-center gap-2">
+      <span className={cn('grid size-6 place-items-center rounded-md', tint)} aria-hidden>
+        <Icon className="size-3.5" />
+      </span>
+      <span className="text-[13px] font-semibold text-foreground">{title}</span>
+    </div>
+  );
 
-      <div className={cn('mt-2 rounded-xl px-3 py-2.5 text-[13px] leading-relaxed', why.conflict ? 'bg-bad-soft text-bad' : 'bg-muted/60')}>
-        {why.text}
-        {chip && <span className={cn('ml-2 inline-block rounded-md px-2 py-0.5 text-[10.5px] font-semibold', chip.tone)}>{chip.text}</span>}
-        {contractGap !== 0 && (
-          <p className="mt-1 text-[12px] text-muted-foreground">
-            {Math.abs(contractGap)} {Math.abs(contractGap) === 1 ? 'day' : 'days'} {contractGap > 0 ? 'later' : 'earlier'} than contract
-          </p>
+  return (
+    <div className="animate-fade-in-up pt-3 text-[13px]">
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="mb-3 flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs text-muted-foreground transition-colors duration-200 ease-ios hover:bg-muted hover:text-foreground"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden /> Back
+        </button>
+      )}
+
+      <div
+        className={cn(
+          'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 leading-snug',
+          why.conflict ? 'border-bad/30 bg-bad-soft text-bad' : alarm ? 'border-bad/25 bg-bad-soft/50' : 'border-border'
         )}
+      >
+        <StatusIcon className={cn('mt-px size-4 shrink-0', alarm ? 'text-bad' : 'text-muted-foreground')} aria-hidden />
+        <div className="min-w-0 flex-1">
+          {why.text}
+          {chip && <b className={cn('ml-1 font-semibold', chip.tone)}>{chip.text}</b>}
+          {contractGap !== 0 && (
+            <p className="mt-1 text-[12px] text-muted-foreground">
+              {Math.abs(contractGap)} {Math.abs(contractGap) === 1 ? 'day' : 'days'} {contractGap > 0 ? 'later' : 'earlier'} than contract
+            </p>
+          )}
+        </div>
       </div>
 
-      <p className="mt-5 text-[14px] font-semibold text-foreground">Waits for</p>
-      {list('waits')}
-      {addButton('waits', 'Add what it waits for')}
-      {row.links === null &&
-        offered.map((id) => (
-          <div key={id} className="mt-2 flex items-center gap-2 text-[13px] text-muted-foreground">
-            <span className="text-[11px] font-semibold">Suggested</span>
-            <span className="min-w-0 flex-1 truncate text-foreground">{names.get(id) ?? id}</span>
-            <button
-              type="button"
-              onClick={() => setWaits([...waits, { id, type: 'FS', wait: 0 }])}
-              className="min-h-9 rounded-lg bg-primary/10 px-3 text-[12px] font-semibold text-primary"
-            >
-              Use
-            </button>
-          </div>
-        ))}
+      <div className="mt-4">
+        {heading(ArrowDownLeft, 'bg-primary-soft text-primary', 'Waits for')}
+        <div className="divide-y overflow-hidden rounded-xl border">
+          {list('waits')}
+          {row.links === null &&
+            offered.map((id) => (
+              <div key={id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
+                <span className="text-[11px] font-semibold text-muted-foreground">Suggested</span>
+                <span className="min-w-0 flex-1 truncate">{names.get(id) ?? id}</span>
+                <button
+                  type="button"
+                  onClick={() => setWaits([...waits, { id, type: 'FS', wait: 0 }])}
+                  className="min-h-9 rounded-lg border border-primary/30 bg-primary-soft px-3 text-[12px] font-semibold text-primary"
+                >
+                  Use
+                </button>
+              </div>
+            ))}
+          {addButton('waits', 'Add what it waits for')}
+        </div>
+      </div>
 
-      <p className="mt-6 text-[14px] font-semibold text-foreground">Holds up</p>
-      {list('holds')}
-      {addButton('holds', 'Add what waits for this')}
+      <div className="mt-4">
+        {heading(ArrowUpRight, 'bg-check-soft text-check', 'Holds up')}
+        <div className="divide-y overflow-hidden rounded-xl border">
+          {list('holds')}
+          {addButton('holds', 'Add what waits for this')}
+        </div>
+      </div>
 
-      {error && <p className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad">{error}</p>}
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="btn-cancel min-h-11 rounded-lg px-4 text-[13px]">
+      {error && <p className="mt-3 rounded-lg border border-bad/25 bg-bad-soft px-3 py-2 text-[13px] text-bad">{error}</p>}
+      <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 grid grid-cols-2 gap-2 border-t bg-card px-4 py-3">
+        <button type="button" onClick={onCancel} className="btn-cancel min-h-11 rounded-lg px-4 text-[13px] sm:min-h-10">
           Cancel
         </button>
         <button
           type="button"
           disabled={pending}
           onClick={save}
-          className="min-h-11 rounded-lg bg-primary px-5 text-[13px] font-semibold text-primary-foreground disabled:opacity-60"
+          className="btn-primary min-h-11 rounded-lg px-5 text-[13px] font-semibold disabled:opacity-60 sm:min-h-10"
         >
           {pending ? 'Saving…' : 'Save'}
         </button>

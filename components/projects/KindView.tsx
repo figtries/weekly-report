@@ -123,7 +123,9 @@ export default function KindView({
         </p>
       )}
 
-      <div className="mt-3 rounded-2xl bg-muted/40 p-3">
+      {/* No grey box around the question (16 Dec 2026): the tiles carry
+          their own outlines. */}
+      <div className="mt-3">
         <WorkKindPicker
           ref={picker}
           node={{ id: row.id, name: row.name }}
@@ -139,7 +141,7 @@ export default function KindView({
           said nothing the Gantt bar does not. What is left is only what the
           person needs before Save. */}
       {(pick?.kindId ?? fact?.kindId) === 'construction' && (
-        <p className="mt-3 rounded-lg bg-muted/40 px-3 py-2.5 text-[13px] leading-snug text-foreground">
+        <p className="mt-3 rounded-lg border px-3 py-2 text-[13px] leading-snug text-muted-foreground">
           The part of construction and its stages are set in Data Overall.
         </p>
       )}
@@ -147,12 +149,13 @@ export default function KindView({
       {impact && <p className="mt-3 rounded-lg bg-warn/10 px-3 py-2 text-[13px] leading-snug text-warn">{impact}</p>}
       {error && <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-[13px] text-destructive">{error}</p>}
 
-      {/* Two halves of one row, edge to edge, as New project's are. */}
-      <div className="mt-4 grid grid-cols-2 gap-2">
+      {/* Look B of 16 Dec 2026: a hairline, then Cancel and Save on the right,
+          sized to their words so they never echo the tiles above. */}
+      <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 flex justify-end gap-2 border-t bg-card px-4 py-3">
         <button
           type="button"
           onClick={onBack}
-          className="btn-cancel min-h-11 rounded-lg px-4 text-sm"
+          className="btn-cancel min-h-11 rounded-lg px-4 text-[13px] sm:min-h-10"
         >
           Cancel
         </button>
@@ -161,7 +164,7 @@ export default function KindView({
           type="button"
           onClick={save}
           disabled={saving}
-          className="btn-primary min-h-11 rounded-lg px-5 text-sm font-semibold disabled:opacity-60"
+          className="btn-primary min-h-11 rounded-lg px-6 text-[13px] font-semibold disabled:opacity-60 sm:min-h-10"
         >
           {saving ? 'Saving…' : 'Save'}
         </m.button>

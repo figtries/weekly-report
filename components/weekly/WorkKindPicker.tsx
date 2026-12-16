@@ -2,6 +2,7 @@
 
 import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { m } from 'framer-motion';
+import { Check, Cog, Compass, HardHat, Package, Shapes, type LucideIcon } from 'lucide-react';
 
 import { ladderFor } from '@/lib/work-kind-apply';
 import {
@@ -16,6 +17,15 @@ import type { MapNode } from '@/lib/overall-map';
 import type { Milestone } from '@/lib/types';
 import { pressMotion } from '@/components/motion/Press';
 import { cn } from '@/lib/utils';
+import { DEFAULT_KIND_PAINT, paintCss } from '@/lib/bar-view';
+
+/** Each kind's tile icon; its colour is the kind's default bar colour. */
+const KIND_ICON: Record<string, LucideIcon> = {
+  engineering: Compass,
+  procurement: Package,
+  construction: HardHat,
+  commissioning: Cog,
+};
 
 /**
  * ONE question, and it is the only one the plan asks: what kind of work is
@@ -178,31 +188,48 @@ export default function WorkKindPicker({
     <div>
       {sentence && <p className="text-[13px] leading-relaxed text-muted-foreground">{sentence}</p>}
 
-      <p className={cn('text-[13px] text-foreground', sentence && 'mt-2')}>
+      <p className={cn('text-[13px] font-medium text-foreground', sentence && 'mt-2')}>
         What kind of work is this?
       </p>
 
       <div className="mt-2 grid grid-cols-2 gap-2">
-        {BUILT_IN_KINDS.map((k) => (
-          <m.button
-            key={k.id}
-            {...pressMotion}
-            type="button"
-            onClick={() => {
-              setKindId(k.id);
-              apply(k.id);
-            }}
-            aria-pressed={k.id === kindId}
-            className={cn(
-              'flex min-h-14 items-center justify-center rounded-2xl border px-3 text-center text-sm font-medium transition-colors duration-200 ease-ios',
-              k.id === kindId
-                ? 'border-chart-1/40 bg-chart-1/10 text-chart-1'
-                : 'border-input bg-card text-foreground hover:bg-muted/50'
-            )}
-          >
-            {k.label}
-          </m.button>
-        ))}
+        {/* Look B of 16 Dec 2026: outlined tiles with the kind's icon in its
+            colour, so a choice never looks like the Save under it. */}
+        {BUILT_IN_KINDS.map((k) => {
+          const on = k.id === kindId;
+          const Icon = KIND_ICON[k.id] ?? Shapes;
+          const c = paintCss(DEFAULT_KIND_PAINT[k.id] ?? 'muted');
+          return (
+            <m.button
+              key={k.id}
+              {...pressMotion}
+              type="button"
+              onClick={() => {
+                setKindId(k.id);
+                apply(k.id);
+              }}
+              aria-pressed={on}
+              className={cn(
+                'relative flex min-h-13 items-center gap-2.5 rounded-xl border bg-card p-2.5 text-left text-[13px] font-medium transition-colors duration-200 ease-ios',
+                on ? 'border-primary ring-1 ring-primary' : 'border-border hover:bg-muted/50'
+              )}
+            >
+              <span
+                className="grid size-8 shrink-0 place-items-center rounded-lg"
+                style={{ background: `color-mix(in oklab, ${c} 14%, var(--card))`, color: c }}
+                aria-hidden
+              >
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0 truncate">{k.label}</span>
+              {on && (
+                <span className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-card" aria-hidden>
+                  <Check className="size-3" strokeWidth={3} />
+                </span>
+              )}
+            </m.button>
+          );
+        })}
       </div>
     </div>
   );
