@@ -320,7 +320,7 @@ export default function LinksPanel({
       </div>
 
       {error && <p className="mt-3 rounded-lg border border-bad/25 bg-bad-soft px-3 py-2 text-[13px] text-bad">{error}</p>}
-      <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 grid grid-cols-2 gap-2 border-t bg-card px-4 py-3">
+      <div className="sticky -bottom-4 -mx-4 -mb-4 mt-4 grid grid-cols-2 gap-2 border-t bg-card px-4 py-3">
         <button type="button" onClick={onCancel} className="btn-cancel min-h-11 rounded-lg px-4 text-[13px] sm:min-h-10">
           Cancel
         </button>

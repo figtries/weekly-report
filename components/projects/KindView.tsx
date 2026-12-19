@@ -151,7 +151,7 @@ export default function KindView({
 
       {/* Look B of 16 Dec 2026: a hairline, then Cancel and Save on the right,
           sized to their words so they never echo the tiles above. */}
-      <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 flex justify-end gap-2 border-t bg-card px-4 py-3">
+      <div className="sticky -bottom-4 -mx-4 -mb-4 mt-4 flex justify-end gap-2 border-t bg-card px-4 py-3">
         <button
           type="button"
           onClick={onBack}
